@@ -12,9 +12,12 @@ if (!isset($class, $assessmentsReady) || $view !== 'assessments' || ($_SESSION['
   <?php else: ?>
     <div id="assessmentLibrary">
       <div class="assessment-class-followup"><div><strong>Class submission report</strong><p>Generate once for this class. Each student is listed with all outstanding assessments.</p></div><button type="button" class="btn btn-primary" id="assessmentGenerateFollowup"><i class="bx bx-list-check" aria-hidden="true"></i>Generate submission report</button></div>
-      <div class="assessment-periods" role="group" aria-label="Grading period">
-        <button type="button" data-period="midterm" class="is-active" aria-pressed="true"><span class="assessment-period-label"><i class="bx bx-sun" aria-hidden="true"></i>Midterm</span><span class="assessment-period-count" id="assessmentMidtermCount" title="Midterm assessments">0</span></button>
-        <button type="button" data-period="final" aria-pressed="false"><span class="assessment-period-label"><i class="bx bx-flag" aria-hidden="true"></i>Final</span><span class="assessment-period-count" id="assessmentFinalCount" title="Final assessments">0</span></button>
+      <div class="assessment-period-bar">
+        <div class="assessment-periods" role="group" aria-label="Grading period">
+          <button type="button" data-period="midterm" class="is-active" aria-pressed="true"><span class="assessment-period-label"><i class="bx bx-sun" aria-hidden="true"></i>Midterm</span><span class="assessment-period-count" id="assessmentMidtermCount" title="Midterm assessments">0</span></button>
+          <button type="button" data-period="final" aria-pressed="false"><span class="assessment-period-label"><i class="bx bx-flag" aria-hidden="true"></i>Final</span><span class="assessment-period-count" id="assessmentFinalCount" title="Final assessments">0</span></button>
+        </div>
+        <button type="button" class="btn btn-outline-primary" id="assessmentExamOpen" aria-haspopup="dialog" aria-controls="assessmentExamModal"><i class="bx bx-file" aria-hidden="true"></i>Generate exam</button>
       </div>
       <div class="assessment-toolbar">
         <div class="assessment-search"><label for="assessmentSearch" class="visually-hidden">Search assessment title or topic</label><i class="bx bx-search" aria-hidden="true"></i><input type="search" class="form-control" id="assessmentSearch" maxlength="200" placeholder="Search title or topic"></div>
@@ -138,6 +141,39 @@ if (!isset($class, $assessmentsReady) || $view !== 'assessments' || ($_SESSION['
       </form></div>
     </div>
     <div class="modal fade" id="assessmentSubmissionsModal" tabindex="-1" aria-labelledby="assessmentSubmissionsTitle" aria-hidden="true"><div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content"><div class="modal-header"><h5 class="modal-title" id="assessmentSubmissionsTitle">Student responses</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div><div class="modal-body" id="assessmentSubmissionsBody"></div><div class="modal-footer"><span class="assessment-help me-auto">Responses are saved. Grading and grade release will be added with the gradebook.</span><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Close</button></div></div></div></div>
+    <div class="modal fade assessment-exam-modal" id="assessmentExamModal" tabindex="-1" aria-labelledby="assessmentExamTitle" aria-hidden="true">
+      <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+        <form class="modal-content" id="assessmentExamForm">
+          <div class="modal-header">
+            <h5 class="modal-title" id="assessmentExamTitle">Generate exam</h5>
+            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+          </div>
+          <div class="modal-body">
+            <div class="mb-3">
+              <label class="form-label" for="assessmentExamSource">Question source</label>
+              <select class="form-select" id="assessmentExamSource" disabled></select>
+            </div>
+            <label class="form-label" for="assessmentExamCount">Number of items</label>
+            <input type="number" class="form-control" id="assessmentExamCount" min="1" step="1" required disabled aria-describedby="assessmentExamAvailable">
+            <p class="assessment-help mb-0 mt-2" id="assessmentExamAvailable" role="status"></p>
+            <div class="alert alert-danger mt-3 mb-0" id="assessmentExamError" role="alert" hidden></div>
+            <p class="assessment-help mb-0 mt-2" id="assessmentExamStatus" role="status"></p>
+            <section class="assessment-exam-result" id="assessmentExamResult" aria-labelledby="assessmentExamKeyLabel" hidden>
+              <div class="assessment-exam-result-actions">
+                <a class="btn btn-outline-primary" id="assessmentExamDownload" download><i class="bx bx-download" aria-hidden="true"></i>Download Word</a>
+                <button type="button" class="btn btn-outline-secondary" id="assessmentExamCopy"><i class="bx bx-copy" aria-hidden="true"></i>Copy answer key</button>
+              </div>
+              <label class="form-label mt-3" id="assessmentExamKeyLabel" for="assessmentExamKey">Answer key</label>
+              <textarea class="form-control" id="assessmentExamKey" rows="5" readonly></textarea>
+            </section>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Close</button>
+            <button type="submit" class="btn btn-primary" id="assessmentExamGenerate" disabled>Generate exam</button>
+          </div>
+        </form>
+      </div>
+    </div>
     <script id="assessmentConfig" type="application/json"><?= json_encode(['csrf_token'=>(string)$_SESSION['lms_assessment_csrf'], 'endpoint'=>'assessments_api_lms.php', 'context'=>array_intersect_key($_GET, array_flip(['offering_id','ay_id','semester','view','signature']))], JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?></script>
     <?php require __DIR__.'/assessment_followup_view_lms.php'; ?>
   <?php endif; ?>

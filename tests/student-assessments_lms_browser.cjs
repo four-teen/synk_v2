@@ -3,7 +3,7 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const root=path.resolve(__dirname,'..'),tag=crypto.randomBytes(10).toString('hex'),token=crypto.randomBytes(24).toString('hex');
 const route=path.join(root,'tmp',`student-assessments-${tag}_lms.php`),profile=path.join(root,'.tmp',`student-assessments-${tag}_lms`),pending=new Map(),errors=[],requests=[];
 let browser,ws,call,session,config,deadlineConfig,checks=0,conflict=false,deadlineFailure=false;const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms)),clone=value=>JSON.parse(JSON.stringify(value));
-let attendanceConfig;
+let attendanceConfig, attendanceHistoryConfig, attendanceCheckInGate, attendanceCardsGate;
 const attendanceWindows=[],attendanceRequests=[];
 const attendanceNow=()=>Date.now()+75*60000;
 const iso=milliseconds=>new Date(milliseconds).toISOString();
@@ -14,7 +14,7 @@ const questions=[{question_id:1,question_type:'multiple_choice',prompt:'What is 
 const records=[{assessment_id:1,grading_period:'midterm',assessment_type:'quiz',title:'Programming quiz',instructions:'Read the code carefully.',topic:'Programming',status:'published',total_points:9,opens_at:null,due_at:null,time_limit_minutes:15,subject_label:'CS 111: Fundamentals of Programming',questions},{assessment_id:2,grading_period:'final',assessment_type:'assignment',title:'Programming project',instructions:'Describe your solution.',topic:'Project',status:'published',total_points:100,opens_at:null,due_at:null,time_limit_minutes:null,subject_label:'CS 111: Fundamentals of Programming',questions:[]}];
 const attempts={};
 async function evaluate(expression){const r=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true},session);if(r.exceptionDetails)throw Error(r.exceptionDetails.exception?.description||r.exceptionDetails.text);return r.result.value;}
-async function until(expression){for(let i=0;i<150;i++){try{if(await evaluate(expression))return;}catch{}await delay(100);}const debug=await evaluate('({ready:document.readyState,list:document.querySelector("#studentAssessmentList")?.textContent,alert:document.querySelector("#swal2-html-container")?.textContent})');throw Error('Browser condition timed out: '+expression+' / '+errors.join(' / ')+' / actions: '+requests.map(r=>r.action).join(',')+' / '+JSON.stringify(debug));}
+async function until(expression, attempts=150){for(let i=0;i<attempts;i++){try{if(await evaluate(expression))return;}catch{}await delay(100);}const debug=await evaluate('({ready:document.readyState,list:document.querySelector("#studentAssessmentList")?.textContent,alert:document.querySelector("#swal2-html-container")?.textContent})');throw Error('Browser condition timed out: '+expression+' / '+errors.join(' / ')+' / actions: '+requests.map(r=>r.action).join(',')+' / '+JSON.stringify(debug));}
 async function click(selector){await evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);}
 async function fill(selector,value){await evaluate(`(()=>{const n=document.querySelector(${JSON.stringify(selector)});n.value=${JSON.stringify(value)};n.dispatchEvent(new Event('input',{bubbles:true}));})()`);}
 async function answer(confirmed=true,nextTitle=null){await until('!!document.querySelector(".swal2-popup:not(.swal2-toast)")');await click(confirmed?'.swal2-confirm':'.swal2-cancel');await until(nextTitle?`document.querySelector(".swal2-popup:not(.swal2-toast) .swal2-title")?.textContent===${JSON.stringify(nextTitle)}`:'!document.querySelector(".swal2-popup:not(.swal2-toast)") && !synkLmsFeedback.isPending()');}
@@ -42,7 +42,8 @@ function api(request){
 }
 function attendanceApi(request){
  attendanceRequests.push(request);
- check(request.csrf_token===attendanceConfig.csrf_token,'Attendance uses its authenticated page token.');
+ const history=request.csrf_token===attendanceHistoryConfig.csrf_token;
+ check(history||request.csrf_token===attendanceConfig.csrf_token,'Attendance uses its authenticated page token.');
  const now=attendanceNow();
  if(request.action==='check_in'){
   check(Object.keys(request).sort().join(',')==='action,csrf_token,session_id','Check-in sends the session ID without student or term selectors.');
@@ -51,13 +52,83 @@ function attendanceApi(request){
   session.checked_in_at??=iso(now);
   return {ok:true,session_id:session.session_id,state:'open',result:'present',checked_in_at:session.checked_in_at,server_time:iso(now)};
  }
- check(request.action==='cards','The assessment page requests the compact attendance feed.');
+ check(request.action===(history?'list':'cards'),'The review and subject cards request the appropriate attendance feed.');
  const sessions=attendanceWindows.map(row=>{
-  const state=now<row.opens?'scheduled':now<row.closes?'open':'closed';
+  const state=row.state??(now<row.opens?'scheduled':now<row.closes?'open':'closed');
   return {session_id:row.session_id,title:row.title,state,opens_at:iso(row.opens),closes_at:iso(row.closes),grading_period:'final',
-   result:row.checked_in_at?'present':state==='closed'?'absent':'pending',checked_in_at:row.checked_in_at??null};
+   result:row.result??(row.checked_in_at?'present':state==='closed'?'absent':'pending'),checked_in_at:row.checked_in_at??null};
  });
- return {ok:true,server_time:iso(now),subjects:[{subject_key:config.subjects[0].subject_key,sessions,section:'QA-1'}]};
+ const subjects=config.subjects.slice(0,history?2:1).map((subject,index)=>({
+  ...subject,title:subject.descriptive_title,instructor:subject.faculty_name,section:'QA-'+(index+1),sessions:index===0?sessions:[]
+ }));
+ return {ok:true,server_time:iso(now),subjects};
+}
+async function checkAttendanceReview(){
+ const now=attendanceNow();
+ const released=Date.parse('2026-11-25T16:05:00Z'), due=Date.parse('2026-11-25T16:35:00Z');
+ attendanceWindows.splice(0,attendanceWindows.length,
+  {session_id:206,title:'Live check-in',opens:now-60000,closes:now+120000},
+  {session_id:201,title:'Recorded attendance',opens:released,closes:due,state:'closed',checked_in_at:iso(released+300000)},
+  {session_id:202,title:'Missed attendance',opens:now-3600000,closes:now-80000},
+  {session_id:203,title:'Next class',opens:now+300000,closes:now+600000},
+  {session_id:204,title:'Cancelled class',opens:now-3600000,closes:now-80000,state:'cancelled',result:'cancelled',checked_in_at:iso(now-180000)},
+  {session_id:205,title:'Before enrollment',opens:now-3600000,closes:now-80000,result:'not_eligible'}
+ );
+ const subjectKey=config.subjects[0].subject_key;
+ const subjectValue=`document.querySelector('#studentOaSubject').value`;
+ const totals=`[...document.querySelectorAll('.student-oa-subject:first-child [data-attendance-count]')].map(node=>Number(node.textContent)).join(',')`;
+ await call('Page.navigate',{url:'http://localhost/synk/student/online_attendance_lms.php#'+encodeURIComponent(subjectKey)+','},session);
+ await until('!!document.querySelector("[data-student-oa-checkin]")');
+ check(await evaluate(`${subjectValue}===${JSON.stringify(subjectKey)} && document.querySelectorAll('.student-oa-subject').length===1`),
+  'The subject link opens the matching attendance review even with a trailing comma.');
+ check(await evaluate(`${totals}==='1,1,2'`),
+  'Attendance totals reflect only the student’s present and absent results.');
+ check(await evaluate(`(() => {
+   const row = document.querySelector('.student-oa-pill[data-state=present]').closest('li');
+   const fields = [...row.querySelectorAll('.student-oa-window div')];
+   return fields.map(field => field.querySelector('dt').textContent).join('|') === 'Attendance Released|Due Date'
+     && fields[0].querySelector('time').dateTime === ${JSON.stringify(iso(released))}
+     && fields[1].querySelector('time').dateTime === ${JSON.stringify(iso(due))}
+     && fields[0].textContent.includes('Nov 26, 2026') && fields[0].textContent.includes('12:05 AM PHT')
+     && fields[1].textContent.includes('12:35 AM PHT') && row.textContent.includes('Checked in');
+  })()`),'The date labels match the opening and closing timestamps, including across Philippine midnight.');
+ for(const width of [1440,390,320]){
+  await call('Emulation.setDeviceMetricsOverride',{width,height:1000,deviceScaleFactor:1,mobile:width<600},session);
+  check(await evaluate(`(() => {
+    const card = document.querySelector('.student-oa-subject');
+    const header = card.querySelector('header');
+    const title = header.querySelector('h2').getBoundingClientRect();
+    const totals = header.querySelector('dl').getBoundingClientRect();
+    const button = card.querySelector('[data-student-oa-checkin]');
+    const style = getComputedStyle(button);
+    const dueDates = [...card.querySelectorAll('.student-oa-window div:nth-child(2) dt')]
+      .map(label => label.getBoundingClientRect().left);
+    return getComputedStyle(card).borderRadius === '0px'
+      && getComputedStyle(header).backgroundColor !== getComputedStyle(card).backgroundColor
+      && (innerWidth > 575 ? totals.left >= title.right : totals.top >= title.bottom)
+      && dueDates.every(left => Math.abs(left - dueDates[0]) < 1)
+      && document.documentElement.scrollWidth <= innerWidth && button.getBoundingClientRect().height >= 44
+      && style.animationName === 'student-attendance-pulse' && style.animationIterationCount === 'infinite'
+      && style.textDecorationLine === 'none' && !button.querySelector('i');
+   })()`), 'Review cards fit '+width+'px with visible totals and a continuous, unadorned check-in button.');
+  if(width!==320){
+   const shot=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:false},session);
+   fs.writeFileSync(path.join(root,'.tmp',`student-online-attendance-review-${width}_lms.png`),Buffer.from(shot.data,'base64'));
+  }
+ }
+ await call('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]},session);
+ check(await evaluate('getComputedStyle(document.querySelector("[data-student-oa-checkin]")).animationName==="none"'),
+  'Attendance review also respects reduced motion.');
+ await call('Emulation.setEmulatedMedia',{features:[]},session);
+ await evaluate(`${subjectValue}='';document.querySelector('#studentOaSubject').dispatchEvent(new Event('change'))`);
+ check(await evaluate(`document.querySelectorAll('.student-oa-subject').length===2
+   && [...document.querySelectorAll('.student-oa-subject:nth-child(2) [data-attendance-count]')].every(node=>node.textContent==='0')`),
+  'Each subject has its own totals, including zero for an empty record.');
+ await click('[data-student-oa-checkin="206"]');
+ await until(`${totals}==='2,1,3' && !document.querySelector('[data-student-oa-checkin="206"]')`);
+ check(await evaluate(`document.querySelector('#studentOaNotice').textContent.includes('Check-in recorded')`)
+   && attendanceRequests.some(row=>row.action==='check_in'&&row.session_id===206&&row.csrf_token===attendanceHistoryConfig.csrf_token),
+  'A confirmed check-in updates the review totals, shows its receipt, and removes the live button.');
 }
 async function main(){
  const phpPath=path.join(root,'tests/fixtures/student-assessment-request_lms.php').replaceAll('\\','/');fs.writeFileSync(route,`<?php define('SYNK_PROFESSOR_LMS_QA','${token}');require '${phpPath}';`);
@@ -77,6 +148,11 @@ async function main(){
  const dashboardResponse=await fetch(`http://localhost/synk/tmp/${path.basename(route)}?qa=${token}&view=dashboard`),dashboardHtml=await dashboardResponse.text();
  deadlineConfig=JSON.parse(dashboardHtml.match(/id="studentDeadlineConfig" type="application\/json">(.*?)<\/script>/s)[1]);
  check(dashboardResponse.status===200&&dashboardResponse.headers.get('x-qa-core-unchanged')==='yes','The announcement dashboard renders without changing core data.');
+ const attendanceResponse=await fetch(`http://localhost/synk/tmp/${path.basename(route)}?qa=${token}&view=attendance`);
+ const attendanceHtml=await attendanceResponse.text();
+ check(attendanceResponse.status===200&&attendanceResponse.headers.get('x-qa-core-unchanged')==='yes',
+  'The attendance review renders with transaction-scoped student fixtures.');
+ attendanceHistoryConfig=JSON.parse(attendanceHtml.match(/id="studentOnlineAttendanceConfig" type="application\/json">(.*?)<\/script>/s)[1]);
  const tampered=await fetch(`http://localhost/synk/tmp/${path.basename(route)}?qa=${token}&view=tampered`,{redirect:'manual'});
  check(tampered.status===303&&tampered.headers.get('location')==='assessments_lms.php'&&!(await tampered.text()).includes('studentAssessmentConfig'),'Forged student, assessment and term URL selectors redirect to the clean assessment URL before showing any workspace data.');
  const executable=[process.env['ProgramFiles(x86)']+'\\Microsoft\\Edge\\Application\\msedge.exe',process.env.ProgramFiles+'\\Google\\Chrome\\Application\\chrome.exe'].find(fs.existsSync);
@@ -103,8 +179,14 @@ async function main(){
    const {requestId,request}=m.params;
    const isApi=request.url.includes('assessments_api_lms.php'),isAttendance=request.url.includes('online_attendance_api_lms.php'),isPresence=request.url.includes('student_presence.php');
    const isJson=isApi||isAttendance||isPresence;
-   const data=isApi?api(JSON.parse(request.postData)):isAttendance?attendanceApi(JSON.parse(request.postData))
-    :isPresence?{status:'ok',seconds_remaining:900}:request.url.includes('/student/index.php')?dashboardHtml:html;
+   const attendanceRequest=isAttendance?JSON.parse(request.postData):null;
+   const data=isApi?api(JSON.parse(request.postData)):isAttendance?attendanceApi(attendanceRequest)
+    :isPresence?{status:'ok',seconds_remaining:900}:request.url.includes('/student/index.php')?dashboardHtml
+    :request.url.includes('/student/online_attendance_lms.php')?attendanceHtml:html;
+   if(attendanceRequest?.action==='check_in' && attendanceCheckInGate) await attendanceCheckInGate;
+   if(attendanceRequest?.action==='cards' && attendanceCardsGate && attendanceNow()>=attendanceCardsGate.from) {
+    await attendanceCardsGate.response;
+   }
    const status=(isApi||isAttendance)?data.status||200:200;
    if(isApi||isAttendance)delete data.status;
    await call('Fetch.fulfillRequest',{requestId,responseCode:status,responseHeaders:[{name:'Content-Type',value:isJson?'application/json':'text/html; charset=utf-8'}],body:Buffer.from(isJson?JSON.stringify(data):data).toString('base64')},session);
@@ -113,19 +195,44 @@ async function main(){
  const target=await call('Target.createTarget',{url:'about:blank'});session=(await call('Target.attachToTarget',{targetId:target.targetId,flatten:true})).sessionId;
  for(const method of ['Page.enable','Runtime.enable','Network.enable'])await call(method,{},session);
  await call('Emulation.setDeviceMetricsOverride',{width:1440,height:1100,deviceScaleFactor:1,mobile:false},session);
- await call('Fetch.enable',{patterns:[{urlPattern:'http://localhost/synk/student/index.php',resourceType:'Document'},{urlPattern:'http://localhost/synk/student/assessments_lms.php',resourceType:'Document'},{urlPattern:'http://localhost/synk/student/assessments_api_lms.php'},{urlPattern:'http://localhost/synk/student/online_attendance_api_lms.php'},{urlPattern:'http://localhost/synk/backend/student_presence.php'}]},session);
+ await call('Fetch.enable',{patterns:[{urlPattern:'http://localhost/synk/student/index.php',resourceType:'Document'},{urlPattern:'http://localhost/synk/student/assessments_lms.php',resourceType:'Document'},{urlPattern:'http://localhost/synk/student/online_attendance_lms.php',resourceType:'Document'},{urlPattern:'http://localhost/synk/student/assessments_api_lms.php'},{urlPattern:'http://localhost/synk/student/online_attendance_api_lms.php'},{urlPattern:'http://localhost/synk/backend/student_presence.php'}]},session);
  await call('Page.navigate',{url:'http://localhost/synk/student/index.php'},session);await until('document.readyState==="complete" && !!document.querySelector("#announcements-title")');
  check(await evaluate('!document.querySelector("[data-subject-card]") && document.querySelector(".student-announcement-panel").textContent.includes("No announcements yet") && document.querySelector(".student-announcement-panel a").getAttribute("href")==="assessments_lms.php"'),'The dashboard uses the former subject area for announcements and links to the moved subjects.');
  await click('#studentDeadlineRefresh');await until('document.querySelectorAll("[data-deadline-assessment]").length===5 && !document.querySelector("#studentDeadlineRefresh").disabled');
  check(await evaluate('(()=>{const pending=document.querySelector("[data-deadline-assessment=\\"1\\"]"),done=document.querySelector("[data-deadline-assessment=\\"7\\"]"),expired=document.querySelector("[data-deadline-assessment=\\"6\\"]");return pending.textContent.includes("Due today")&&getComputedStyle(pending.querySelector(".student-deadline-notice")).color==="rgb(180, 35, 24)"&&done.classList.contains("is-complete")&&getComputedStyle(done.querySelector(".student-deadline-notice")).color==="rgb(20, 115, 62)"&&!expired.classList.contains("is-complete")&&expired.textContent.includes("Time ended")&&!pending.querySelector("img")&&document.querySelector("#studentDeadlinePanel").compareDocumentPosition(document.querySelector(".student-announcement-panel"))===Node.DOCUMENT_POSITION_FOLLOWING;})()'),'Dashboard deadlines appear above announcements, with red due-today notices, green submissions, red expiry and escaped titles.');
  for(const width of[1440,390]){await call('Emulation.setDeviceMetricsOverride',{width,height:1000,deviceScaleFactor:1,mobile:width<600},session);check(await evaluate('document.documentElement.scrollWidth<=innerWidth'),'The announcement dashboard fits '+width+'px.');const shot=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:false},session);fs.writeFileSync(path.join(root,'.tmp',`student-announcements-${width}_lms.png`),Buffer.from(shot.data,'base64'));}
- attendanceWindows.push({session_id:101,title:'Attendance <img src=x onerror=alert(1)>',opens:attendanceNow()-60000,closes:attendanceNow()+120000});
  await call('Page.navigate',{url:'http://localhost/synk/student/assessments_lms.php'},session);await until('!!document.querySelector("[data-open-subject]") && !document.querySelector("#studentAssessmentRefresh").disabled && [...document.querySelectorAll("[data-subject-count]")].every(node=>!node.textContent.includes("Loading"))');
- await until('!!document.querySelector("[data-attendance-check-in]")');
- check(await evaluate(`(()=>{const button=document.querySelector('[data-attendance-check-in="101"]'),heart=button.querySelector('.bxs-heart');return button.textContent.includes('Attendance open')&&button.textContent.includes('PHT')&&!button.querySelector('img')&&getComputedStyle(heart).color==='rgb(25, 133, 77)'&&getComputedStyle(heart).animationName==='student-attendance-heartbeat'&&!!button.closest('[data-subject-card]').querySelector('a[href^="online_attendance_lms.php#"]')&&document.querySelectorAll('[data-attendance-check-in]').length===1;})()`),
-  'The eligible subject card shows an animated green heart, an escaped title, Philippine time and the history link.');
+ for(let attempt=0;attempt<50&&!attendanceRequests.length;attempt++) await delay(100);
+ check(attendanceRequests.some(row=>row.action==='cards') && await evaluate(
+  'document.querySelectorAll("[data-attendance-history]:not([hidden])").length === 2 && !document.querySelector("[data-attendance-check-in]")'),
+ 'Both history links are available before the professor schedules attendance.');
+ await evaluate('window.qaAttendancePage = document.querySelector("#studentAssessments")');
+ attendanceWindows.push({session_id:101,title:'Week 12 <Programming> attendance',opens:attendanceNow()-60000,closes:attendanceNow()+120000});
+ await until('!!document.querySelector("[data-attendance-check-in]")',360);
+ check(await evaluate('window.qaAttendancePage === document.querySelector("#studentAssessments")'),
+ 'The background poll finds a session opened after the page loaded without a manual refresh.');
+ check(await evaluate(`(() => {
+  const button = document.querySelector('[data-attendance-check-in="101"]');
+  const history = button.closest('[data-subject-card]').querySelector('a[href^="online_attendance_lms.php#"]');
+  return history.getClientRects().length === 0;
+ })()`), 'The live check-in replaces Attendance history on its own subject card.');
+ check(await evaluate(`(() => {
+  const button = document.querySelector('[data-attendance-check-in="101"]');
+  const style = getComputedStyle(button);
+  const slot = button.closest('.student-attendance-slot');
+  return slot.previousElementSibling.matches('[data-open-subject]')
+   && slot.querySelector('[data-attendance-history]').hidden
+   && button.textContent.includes('Week 12 <Programming> attendance') && !button.querySelector('programming')
+   && button.textContent.includes('Attendance open') && button.textContent.includes('PHT')
+   && !button.querySelector('i')
+   && style.color === 'rgb(23, 99, 62)' && style.animationName === 'student-attendance-pulse'
+   && style.animationIterationCount === 'infinite'
+   && getComputedStyle(button.querySelector('.student-attendance-action')).textDecorationLine === 'none'
+   && document.querySelectorAll('[data-attendance-check-in]').length === 1
+   && document.querySelectorAll('[data-subject-card] [data-attendance-history]:not([hidden])').length === 1;
+ })()`), 'The green pulse appears in the history slot under View activities, scoped to the correct subject.');
  await call('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]},session);
- check(await evaluate('getComputedStyle(document.querySelector("[data-attendance-check-in] .bxs-heart")).animationName==="none"'),'The green check-in respects reduced motion.');
+ check(await evaluate('getComputedStyle(document.querySelector("[data-attendance-check-in]")).animationName==="none"'),'The green check-in respects reduced motion.');
  await call('Emulation.setEmulatedMedia',{features:[]},session);
  check(await evaluate('!document.querySelector("#studentSubjectLibrary").hidden && document.querySelector("#studentAssessmentLibrary").hidden && document.querySelectorAll("[data-subject-card]").length===2'),'The assessment workspace opens with one card per enrolled faculty subject.');
  check(await evaluate('(()=>{const card=document.querySelector("[data-subject-card]"),rows=[...card.querySelectorAll(".student-class-summary-row")];return rows.length===3&&card.querySelector("[data-subject-active]").textContent==="2"&&card.querySelector("[data-subject-completed]").textContent==="1"&&card.querySelector("[data-subject-total]").textContent==="7"&&rows[0].getBoundingClientRect().right<=rows[1].getBoundingClientRect().left+1&&rows[1].getBoundingClientRect().right<=rows[2].getBoundingClientRect().left+1&&card.classList.contains("has-pending")&&!card.querySelector(".student-class-details").open;})()'),'Each subject has a compact count strip, highlights active work and keeps class details collapsed.');
@@ -137,26 +244,61 @@ async function main(){
   check(await evaluate('(()=>{const title=document.querySelector(".student-subject-title"),code=title.querySelector(".student-class-code"),description=title.querySelector(".student-class-description");return getComputedStyle(code).fontSize===getComputedStyle(description).fontSize&&Math.abs(code.getBoundingClientRect().top-description.getBoundingClientRect().top)<1&&getComputedStyle(document.querySelector(".student-professor-name")).color==="rgb(240, 100, 0)";})()'),'Subject codes and descriptions share one line and size, with vivid orange faculty names at '+width+'px.');
   if(width===1440||width===390){const shot=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:false},session);fs.writeFileSync(path.join(root,'.tmp',`student-subject-cards-${width}_lms.png`),Buffer.from(shot.data,'base64'));}
  }
- await evaluate(`(()=>{const selector='[data-attendance-check-in="101"]';document.querySelector(selector).focus();document.querySelector(selector).click();document.querySelector(selector)?.click();window.qaAttendancePage=document.querySelector('#studentAssessments');})()`);
- await until(`document.querySelector('[data-attendance-session="101"]')?.classList.contains('is-submitted')`);
- check(await evaluate(`document.activeElement.dataset.attendanceSession==='101' && document.activeElement.textContent.includes('Submitted') && document.activeElement.textContent.includes('Checked in')`)
-  &&attendanceRequests.filter(row=>row.action==='check_in').length===1,'One click records attendance and focuses the confirmed Submitted status. Duplicate taps are ignored.');
+ const historySelector=`[data-subject-key="${config.subjects[0].subject_key}"] [data-attendance-history]`;
+ const historyLink=`document.querySelector(${JSON.stringify(historySelector)})`;
+ const historyVisible=`${historyLink}.getClientRects().length > 0`;
+ let confirmCheckIn;
+ attendanceCheckInGate = new Promise(resolve => { confirmCheckIn = resolve; });
+ await evaluate(`(() => {
+  const selector = '[data-attendance-check-in="101"]';
+  document.querySelector(selector).focus();
+  document.querySelector(selector).click();
+  document.querySelector(selector).click();
+ })()`);
+ await until(`document.querySelector('[data-attendance-check-in="101"]')?.textContent.includes('Submitting')`);
+ check(await evaluate(`!(${historyVisible})`), 'Attendance history stays hidden while check-in is being confirmed.');
+ attendanceCheckInGate = null;
+ confirmCheckIn();
+ await until(`${historyVisible} && document.querySelector('.swal2-toast')?.textContent.includes('Attendance check-in recorded.')`);
+ check(await evaluate(`document.activeElement === ${historyLink} && !document.querySelector('[data-attendance-check-in="101"]')`)
+  && attendanceRequests.filter(row=>row.action==='check_in').length===1,
+ 'A confirmed check-in restores and focuses Attendance history, with confirmation and a single write despite repeated clicks.');
  const next=attendanceNow();
  attendanceWindows[0].closes=next-1000;
- attendanceWindows.push({session_id:102,title:'Second check-in',opens:next+1400,closes:next+3900},
-  {session_id:103,title:'Third check-in',opens:next+6000,closes:next+120000});
+ attendanceWindows.push({session_id:102,title:'Second check-in',opens:next+2300,closes:next+6100},
+  {session_id:103,title:'Third check-in',opens:next+9500,closes:next+120000});
+ let resumeCards;
+ attendanceCardsGate = {from:next+1800,response:new Promise(resolve => { resumeCards = resolve; })};
  await click('#studentAssessmentRefresh');
- await until(`!!document.querySelector('[data-attendance-check-in="102"] .bxs-heart')`);
- await until(`document.querySelector('[data-attendance-session="102"]')?.textContent.includes('You missed attendance')`);
- check(await evaluate(`!document.querySelector('[data-attendance-check-in]') && !document.querySelector('[data-attendance-session="103"]')`),'A missed window shows its result while the next one is scheduled.');
- await until(`!!document.querySelector('[data-attendance-check-in="103"] .bxs-heart')`);
- check(await evaluate(`window.qaAttendancePage===document.querySelector('#studentAssessments') && !document.querySelector('[data-attendance-session="102"]')`),'The next green heart replaces the missed result automatically on the same page.');
+ await until('!document.querySelector("#studentAssessmentRefresh").disabled');
+ check(await evaluate(`${historyVisible} && !document.querySelector('[data-attendance-check-in]')`),
+ 'Attendance history remains available while the next window is scheduled.');
+ await evaluate(`${historyLink}.focus()`);
+ await until(`!!document.querySelector('[data-attendance-check-in="102"].student-attendance-live')`);
+ check(await evaluate(`!(${historyVisible}) && document.activeElement.dataset.attendanceCheckIn === '102'`),
+ 'At the cached opening time, the check-in automatically takes the history slot and keeps keyboard focus even while a refresh is pending.');
+ await until(`${historyVisible} && !document.querySelector('[data-attendance-check-in]')`);
+ check(await evaluate(`window.qaAttendancePage === document.querySelector('#studentAssessments') && document.activeElement === ${historyLink}`)
+  && attendanceRequests.every(row=>row.action!=='check_in'||row.session_id!==102),
+ 'At expiry, a missed session restores the focused history link without reloading or sending a check-in.');
+ attendanceCardsGate = null;
+ resumeCards();
+ await delay(250);
+ check(await evaluate(`${historyVisible} && !document.querySelector('[data-attendance-check-in="102"]')`),
+ 'A delayed feed describing the previous open window cannot bring back an expired check-in.');
+ await call('Emulation.setDeviceMetricsOverride',{width:390,height:1000,deviceScaleFactor:1,mobile:true},session);
+ const expiredShot = await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:false},session);
+ fs.writeFileSync(path.join(root,'.tmp','student-attendance-history-restored_lms.png'),Buffer.from(expiredShot.data,'base64'));
+ await until(`!!document.querySelector('[data-attendance-check-in="103"].student-attendance-live')`);
+ check(await evaluate(`window.qaAttendancePage === document.querySelector('#studentAssessments') && !(${historyVisible})`),
+ 'The next window replaces Attendance history automatically on the same page.');
  await click('[data-open-subject="'+config.subjects[0].subject_key+'"]');
  await until(`!!document.querySelector('#studentAttendanceSubject [data-attendance-check-in="103"]')`);
  await click('#studentAttendanceSubject [data-attendance-check-in="103"]');
  await until(`document.querySelector('#studentAttendanceSubject .is-submitted')?.textContent.includes('Submitted')`);
  await click('#studentSubjectBack');
- check(await evaluate(`document.querySelector('[data-attendance-card] .is-submitted')?.textContent.includes('Third check-in')`),'Check-in from inside the subject also updates its overview card.');
+ check(await evaluate(`${historyVisible} && !document.querySelector('[data-attendance-card] [data-attendance-check-in="103"]')`),
+ 'Check-in from inside the subject also restores Attendance history on the overview card.');
  await fill('#subject-search','no matching subject');check(await evaluate('!document.querySelector("#subject-search-empty").hidden && !document.querySelector("[data-subject-card]:not([hidden])")'),'Subject search explains an empty result.');await click('#subject-search-clear');
  await click('[data-open-subject="'+config.subjects[1].subject_key+'"]');
  check(await evaluate('document.querySelector("[data-student-period-count=midterm]").textContent==="1" && document.querySelector("[data-student-period-unit=midterm]").textContent==="activity" && document.querySelector("[data-student-period-count=final]").textContent==="0"'),'Period counts include only the selected subject and use singular labels for one activity.');
@@ -232,9 +374,10 @@ async function main(){
  deadlineFailure=false;await click('#studentDeadlineRefresh');await until('!document.querySelector("#studentDeadlineRefresh").disabled&&!document.querySelector("#studentDeadlineError").textContent');
  await click('[data-deadline-assessment="1"] .student-deadline-title');await until('document.querySelector("#studentAssessmentTitle")?.textContent==="Programming quiz"&&!document.querySelector("#studentAssessmentRefresh").disabled');
  check(await evaluate('location.hash==="#assessment-1"&&!document.querySelector("#studentAssessmentResult").hidden'),'A dashboard deadline opens its authorized assessment directly without starting or resetting an attempt.');
+ await checkAttendanceReview();
  check(!errors.length,'No browser errors: '+errors.join('\n'));console.log(`Student LMS assessment browser: ${checks} checks passed.`);
 }
 main().catch(e=>{console.error(e.stack);process.exitCode=1;}).finally(async()=>{
  if(call&&ws?.readyState===WebSocket.OPEN){try{await call('Browser.close');}catch{}}if(ws)ws.close();if(browser&&browser.exitCode===null){await delay(400);if(browser.exitCode===null)browser.kill();}for(const p of pending.values())clearTimeout(p.timer);if(fs.existsSync(route))fs.unlinkSync(route);
- const resolved=path.resolve(profile),allowed=path.resolve(root,'.tmp')+path.sep;if(!resolved.startsWith(allowed)||path.basename(resolved)!==`student-assessments-${tag}_lms`)throw Error('Unexpected browser profile path.');if(fs.existsSync(resolved))fs.rmSync(resolved,{recursive:true,force:true,maxRetries:5,retryDelay:200});
+ const resolved=path.resolve(profile),allowed=path.resolve(root,'.tmp')+path.sep;if(!resolved.startsWith(allowed)||path.basename(resolved)!==`student-assessments-${tag}_lms`)throw Error('Unexpected browser profile path.');await fs.promises.rm(resolved,{recursive:true,force:true,maxRetries:10,retryDelay:200});
 });

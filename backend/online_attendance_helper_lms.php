@@ -188,6 +188,24 @@ function synk_online_attendance_review_lms(mysqli $lms, int $periodId, array $in
     return $id;
 }
 
+function synk_online_attendance_delete_lms(mysqli $lms, int $periodId, array $input): int
+{
+    $id = synk_assessment_id_lms($input['session_id'] ?? null);
+    $session = synk_online_attendance_session_lms($lms,$periodId,$id,true);
+    if (synk_grading_integer_lms($input['version'] ?? null) !== (int)$session['version']) {
+        throw new DomainException('This session changed. Review it before deleting.',409);
+    }
+    // The caller holds the period lock used by check-in until this transaction ends.
+    $checkIn = synk_grading_query_lms($lms,'SELECT student_id FROM tbl_lms_online_attendance_roster
+        WHERE session_id=? AND checked_in_at IS NOT NULL LIMIT 1 FOR UPDATE','i',[$id]);
+    if ($checkIn) throw new DomainException('A student has already checked in. This session cannot be deleted.',409);
+
+    synk_grading_query_lms($lms,'DELETE FROM tbl_lms_online_attendance_logs WHERE session_id=?','i',[$id]);
+    synk_grading_query_lms($lms,'DELETE FROM tbl_lms_online_attendance_roster WHERE session_id=?','i',[$id]);
+    synk_grading_query_lms($lms,'DELETE FROM tbl_lms_online_attendance_sessions WHERE session_id=? AND attendance_period_id=?','ii',[$id,$periodId]);
+    return $id;
+}
+
 function synk_online_attendance_check_in_lms(mysqli $lms, array $context, string $period, int $sessionId, array $student): array
 {
     $p = synk_online_attendance_period_lms($lms,$context,$period,true);
@@ -220,8 +238,11 @@ function synk_online_attendance_check_in_lms(mysqli $lms, array $context, string
 function synk_online_attendance_sessions_lms(mysqli $lms, int $periodId): array
 {
     if (!$periodId) return [];
-    return synk_grading_query_lms($lms,'SELECT session_id,title,opens_at,closes_at,cancelled_at,version
-        FROM tbl_lms_online_attendance_sessions WHERE attendance_period_id=? ORDER BY opens_at DESC,session_id DESC','i',[$periodId]);
+    return synk_grading_query_lms($lms,'SELECT s.session_id,s.title,s.opens_at,s.closes_at,s.cancelled_at,s.version,
+        NOT EXISTS (SELECT 1 FROM tbl_lms_online_attendance_roster r
+            WHERE r.session_id=s.session_id AND r.checked_in_at IS NOT NULL) AS can_delete
+        FROM tbl_lms_online_attendance_sessions s WHERE s.attendance_period_id=?
+        ORDER BY s.opens_at DESC,s.session_id DESC','i',[$periodId]);
 }
 
 function synk_online_attendance_totals_lms(mysqli $lms, int $periodId, array $sessions, array $students, string $now): array

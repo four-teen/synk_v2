@@ -4,9 +4,10 @@
   const root = $('studentOnlineAttendance');
   if (!root) return;
   const config = JSON.parse($('studentOnlineAttendanceConfig').textContent);
-  const {escape, labels, periods, dateTime, windowText, request} = window.synkOnlineAttendanceLms;
+  const {escape, labels, periods, dateTime, request} = window.synkOnlineAttendanceLms;
   const picker = $('studentOaSubject');
-  const selectedFromLink = location.hash.slice(1);
+  let selectedFromLink = '';
+  try { selectedFromLink = decodeURIComponent(location.hash.slice(1)).replace(/,$/, ''); } catch {}
   let subjects = [];
   let busy = false;
   let timer;
@@ -15,21 +16,54 @@
   function activeSession(session) {
     return session.state === 'open' && !session.checked_in_at && session.result === 'pending';
   }
+  function timeMarkup(value) {
+    return `<time datetime="${escape(value)}">${dateTime(value)}</time>`;
+  }
+  function sessionMarkup(session) {
+    const result = session.state === 'scheduled' ? 'scheduled' : session.result;
+    return `<li class="student-oa-session">
+      <div class="student-oa-session-details">
+        <h3>${escape(session.title || 'Attendance session')}</h3>
+        <p class="student-oa-period">${periods[session.grading_period]}</p>
+        <dl class="student-oa-window">
+          <div><dt>Attendance Released</dt><dd>${timeMarkup(session.opens_at)}</dd></div>
+          <div><dt>Due Date</dt><dd>${timeMarkup(session.closes_at)}</dd></div>
+        </dl>
+        ${session.checked_in_at ? `<p class="student-oa-recorded">Checked in ${timeMarkup(session.checked_in_at)}</p>` : ''}
+      </div>
+      <div class="student-oa-status">
+        <span class="student-oa-pill" data-state="${result}">${labels[result]}</span>
+        ${activeSession(session) ? `<button class="btn student-attendance-live" type="button" data-student-oa-checkin="${session.session_id}">Check in</button>` : ''}
+      </div>
+    </li>`;
+  }
+  function subjectMarkup(subject) {
+    let present = 0, absent = 0;
+    for (const session of subject.sessions) {
+      if (session.result === 'present') present++;
+      if (session.result === 'absent') absent++;
+    }
+    const details = [subject.section, subject.instructor].filter(Boolean).map(escape).join(' · ');
+    return `<section class="card student-oa-subject">
+      <header class="student-oa-card-heading">
+        <div class="student-oa-subject-name">
+          <h2>${escape(subject.subject_code)} ${escape(subject.title)}</h2>
+          ${details ? `<p>${details}</p>` : ''}
+        </div>
+        <dl class="student-oa-totals" aria-label="Recorded attendance totals">
+          <div><dt>Present</dt><dd data-attendance-count="present">${present}</dd></div>
+          <div><dt>Absent</dt><dd data-attendance-count="absent">${absent}</dd></div>
+          <div><dt>Total</dt><dd data-attendance-count="total">${present + absent}</dd></div>
+        </dl>
+      </header>
+      ${subject.sessions.length ? `<ul>${subject.sessions.map(sessionMarkup).join('')}</ul>`
+        : '<p class="student-oa-empty">No attendance sessions for this class.</p>'}
+    </section>`;
+  }
   function render() {
     const filtered = subjects.filter(subject => !picker.value || subject.subject_key === picker.value);
-    $('studentOaList').innerHTML = filtered.length ? filtered.map(subject => `
-      <section class="card student-oa-subject">
-        <header><h2>${escape(subject.subject_code)} ${escape(subject.title)}</h2><p>${escape(subject.section)} · ${escape(subject.instructor)}</p></header>
-        ${subject.sessions.length ? `<ul>${subject.sessions.map(session => {
-          const result = session.state === 'scheduled' ? 'scheduled' : session.result;
-          return `<li class="student-oa-session">
-            <div><h3>${escape(session.title)}</h3><p>${periods[session.grading_period]} · ${windowText(session.opens_at,session.closes_at)}</p>
-              ${session.checked_in_at ? `<p>Checked in ${dateTime(session.checked_in_at)}</p>` : ''}</div>
-            <div class="student-oa-status"><span class="student-oa-pill" data-state="${result}">${labels[result]}</span>
-              ${activeSession(session) ? `<button class="btn btn-primary" type="button" data-student-oa-checkin="${session.session_id}">Check in</button>` : ''}</div>
-          </li>`;
-        }).join('')}</ul>` : '<p class="student-oa-empty">No attendance sessions for this class.</p>'}
-      </section>`).join('') : '<div class="card p-4">No online attendance sessions in your current subjects.</div>';
+    $('studentOaList').innerHTML = filtered.length ? filtered.map(subjectMarkup).join('')
+      : '<p class="card student-oa-empty-state">No online attendance sessions in your current subjects.</p>';
     updateControls();
   }
   function updateControls() {
@@ -77,10 +111,7 @@
       const old = loaded ? picker.value : selectedFromLink;
       const choices = new Map(subjects.map(subject => [subject.subject_key, `${subject.subject_code} · ${subject.instructor}`]));
       picker.replaceChildren(new Option('All subjects',''),...Array.from(choices,([key,label]) => new Option(label,key)));
-      if (old) {
-        const match = Array.from(choices.keys()).find(key => key === old || encodeURIComponent(key) === old);
-        if (match) picker.value = match;
-      }
+      if (choices.has(old)) picker.value = old;
       loaded = true;
       $('studentOaFilter').hidden = choices.size < 2;
       $('studentOaNotice').textContent = '';

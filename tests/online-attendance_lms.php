@@ -87,6 +87,27 @@ try {
     $checkIn = static function (int $id, int $student) use ($lms,$context,$roster): array {
         return synk_online_attendance_check_in_lms($lms,$context,'midterm',$id,$roster[$student]);
     };
+    $workspace = static function () use ($lms,$context,$students): array {
+        return synk_online_attendance_workspace_lms($lms,$context,'midterm',
+            synk_online_attendance_period_lms($lms,$context,'midterm'),$students(),synk_online_attendance_now_lms());
+    };
+    $emptySession = synk_online_attendance_schedule_lms($lms,$periodId,$schedule('Open with no check-ins'),$roster,$actor,false);
+    $listed = array_column($workspace()['sessions'],null,'session_id');
+    $check($listed[$emptySession]['state'] === 'open' && $listed[$emptySession]['can_delete'],
+        'An open session must be deletable before students have checked in.');
+    $emptyDelete = ['session_id'=>$emptySession,'version'=>$listed[$emptySession]['version']];
+    $reject(static function () use ($lms,$other,$emptyDelete): void {
+        synk_online_attendance_delete_lms($lms,(int)$other['attendance_period_id'],$emptyDelete);
+    },404);
+    $reject(static function () use ($lms,$periodId,$emptyDelete): void {
+        synk_online_attendance_delete_lms($lms,$periodId,array_replace($emptyDelete,['version'=>2]));
+    },409);
+    $check(synk_online_attendance_delete_lms($lms,$periodId,$emptyDelete) === $emptySession && !$workspace()['sessions']
+        && !synk_grading_query_lms($lms,'SELECT student_id FROM tbl_lms_online_attendance_roster WHERE session_id=?','i',[$emptySession])
+        && !synk_grading_query_lms($lms,'SELECT log_id FROM tbl_lms_online_attendance_logs WHERE session_id=?','i',[$emptySession]),
+        'Deletion must remove the session and its dependent roster and log rows.');
+    $reject(static function () use ($checkIn,$emptySession,$first): void { $checkIn($emptySession,$first); },404);
+
     $firstInput = $schedule('First check-in');
     $firstSession = synk_online_attendance_schedule_lms($lms,$periodId,$firstInput,$roster,$actor,false);
     $check(synk_online_attendance_schedule_lms($lms,$periodId,$firstInput,$roster,$actor,false) === $firstSession,
@@ -97,11 +118,20 @@ try {
     $reject(static function () use ($lms,$other,$firstSession): void {
         synk_online_attendance_session_lms($lms,(int)$other['attendance_period_id'],$firstSession,true);
     },404);
+    $listed = array_column($workspace()['sessions'],null,'session_id');
     $checked = $checkIn($firstSession,$first);
     $check($checked['state'] === 'open' && $checked['result'] === 'present' && $checked['checked_in_at'] !== null
         && $checkIn($firstSession,$first)['checked_in_at'] === $checked['checked_in_at'],'A duplicate check-in did not preserve the original timestamp.');
     $detail = synk_online_attendance_detail_lms($lms,$periodId,$firstSession,synk_online_attendance_now_lms());
+    $reject(static function () use ($lms,$periodId,$firstSession,$listed): void {
+        synk_online_attendance_delete_lms($lms,$periodId,['session_id'=>$firstSession,'version'=>$listed[$firstSession]['version']]);
+    },409);
     $rows = array_column($detail['roster'],null,'student_id');
+    $afterCheckIn = array_column($workspace()['sessions'],null,'session_id')[$firstSession];
+    $check($listed[$firstSession]['can_delete'] && !$afterCheckIn['can_delete']
+        && $afterCheckIn['version'] === $listed[$firstSession]['version']
+        && $checkIn($firstSession,$first)['checked_in_at'] === $checked['checked_in_at'],
+        'A check-in must block deletion even with the same previously listed version and preserve the response.');
     $check($rows[$second]['result'] === 'pending','A student was marked absent while the check-in window was open.');
     $reject(static function () use ($lms,$context,$firstSession,$late): void {
         synk_online_attendance_check_in_lms($lms,$context,'midterm',$firstSession,
@@ -143,6 +173,9 @@ try {
     $checkIn($cancelled,$first);
     synk_online_attendance_review_lms($lms,$periodId,['session_id'=>$cancelled,'version'=>1,'reason'=>'Fixture cancellation'],$actor,true);
     $reject(static function () use ($checkIn,$cancelled,$second): void { $checkIn($cancelled,$second); },409);
+    $reject(static function () use ($lms,$periodId,$cancelled): void {
+        synk_online_attendance_delete_lms($lms,$periodId,['session_id'=>$cancelled,'version'=>2]);
+    },409);
     $scheduled = synk_online_attendance_schedule_lms($lms,$periodId,$schedule('Future check-in','+10 minutes','+20 minutes'),$roster,$actor,false);
     $reject(static function () use ($checkIn,$scheduled,$second): void { $checkIn($scheduled,$second); },409);
     $newWindow = ['session_id'=>$scheduled,'version'=>1]+$schedule('Rescheduled','+12 minutes','+22 minutes');
@@ -180,6 +213,30 @@ try {
         && array_keys($pollSessions) === [$scheduled,$secondSession] && $pollSessions[$secondSession]['result'] === 'present'
         && $presence()['last_activity_at'] === $beforePoll['last_activity_at'],
         'The live endpoint must match the card for a legacy enrollment, return its own result and preserve the idle deadline.');
+
+    $lms->savepoint('live_card_smoke');
+    try {
+        $liveSession = synk_online_attendance_schedule_lms($lms,$periodId,$schedule('Open subject card'),$roster,$actor,false);
+        $readCard = static function () use ($conn,$csrf,$subjectKey,$liveSession): ?array {
+            $feed = synk_online_attendance_student_request_lms($conn,['action'=>'cards','csrf_token'=>$csrf]);
+            $card = array_column($feed['subjects'],null,'subject_key')[$subjectKey] ?? null;
+            return array_column($card['sessions'] ?? [],null,'session_id')[$liveSession] ?? null;
+        };
+        $openCard = $readCard();
+        $check(($openCard['state'] ?? null) === 'open' && $openCard['result'] === 'pending',
+            'A faculty-scheduled window must reach the matching student card as soon as it is open.');
+        $checkIn($liveSession,$second);
+        $submittedCard = $readCard();
+        $check($submittedCard['state'] === 'open' && $submittedCard['result'] === 'present',
+            'The live card feed must reflect the student response while the faculty window is still open.');
+        $close($liveSession);
+        $closedCard = $readCard();
+        $check($closedCard['state'] === 'closed' && $closedCard['result'] === 'present',
+            'The student result must remain available after the live card expires.');
+    } finally {
+        $lms->query('ROLLBACK TO SAVEPOINT live_card_smoke');
+        $lms->release_savepoint('live_card_smoke');
+    }
     $_SESSION = ['role'=>'professor','user_id'=>$actor];
 
     synk_class_student_status_change_lms($conn,$lms,$context,['student_id'=>$late,'version'=>1,'status'=>'enrolled','reason'=>'Fixture re-enrollment'],$actor);
@@ -222,6 +279,23 @@ try {
         'A student with zero eligible sessions was assigned an attendance score.');
     $apply($tot['digest'],null,0);
     $check(synk_gradebook_period_lms($lms,$context,'midterm')['version'] === $book['version'],'Retrying the same totals generated another grade revision.');
+    $lms->savepoint('delete_closed_attendance');
+    try {
+        $missedSession = synk_online_attendance_schedule_lms($lms,$periodId,$schedule('No student responses'),$roster,$actor,false);
+        $close($missedSession);
+        $apply($totals()['digest']);
+        synk_online_attendance_delete_lms($lms,$periodId,['session_id'=>$missedSession,'version'=>1]);
+        $changedWorkspace = $workspace();
+        $check($changedWorkspace['totals']['digest'] === $tot['digest'] && $changedWorkspace['gradebook']['state'] === 'changes'
+            && synk_student_gradebook_period_lms($lms,$context,'midterm',$first)['entries'][0]['points'] === 33.33,
+            'Deleting a closed session with no check-ins must update attendance totals and flag applied Grade Book scores.');
+        $apply($changedWorkspace['totals']['digest']);
+        $check(synk_student_gradebook_period_lms($lms,$context,'midterm',$first)['entries'][0]['points'] === 50.0,
+            'Reapplying attendance must use the totals after deletion.');
+    } finally {
+        $lms->query('ROLLBACK TO SAVEPOINT delete_closed_attendance');
+        $lms->release_savepoint('delete_closed_attendance');
+    }
     $reject(static function () use ($conn,$lms,$context,$book,$actor,$itemId,$first): void {
         synk_gradebook_mutate_lms($conn,$lms,$context,'save_scores',['grading_period'=>'midterm','version'=>$book['version'],
             'scheme_version'=>$book['scheme']['version'],'item_id'=>$itemId,'scores'=>[['student_id'=>$first,'points'=>77]]],$actor);

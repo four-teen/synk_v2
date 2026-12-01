@@ -448,6 +448,19 @@ h1,h2,h3,h4,h5,h6{color:var(--student-heading)}
 .student-portal .student-assessments .assessment-periods button.is-active{border-color:#ada598;background:#eae7df;color:var(--student-heading);box-shadow:none}
 .student-portal .student-assessments .assessment-list-card,.student-portal .student-assessment-paper{border-color:var(--student-border);border-radius:20px;box-shadow:none}
 .student-portal .student-assessment-result{background:#f7f6f2;border-color:var(--student-border);border-radius:14px}
+.student-portal .student-attendance-live{color:#17633e;border-color:#91c6a8;background:#edf9f0;text-decoration:none}
+.student-portal .student-attendance-live:not(:disabled):not([aria-disabled=true]){
+ animation:student-attendance-pulse 2.2s ease-in-out infinite
+}
+.student-portal .student-attendance-live:hover:not(:disabled):not([aria-disabled=true]){border-color:#448b63}
+.student-portal .student-attendance-live:focus-visible{outline:2px solid #206b45;outline-offset:2px}
+@keyframes student-attendance-pulse{
+ 0%,100%{background-color:#edf9f0;box-shadow:0 0 0 0 #25845500}
+ 50%{background-color:#d8f4e2;box-shadow:0 0 0 3px #25845530}
+}
+@media(prefers-reduced-motion:reduce){
+ .student-portal .student-attendance-live:not(:disabled):not([aria-disabled=true]){animation:none}
+}
 
 /* Financial presentation stays within the student view of Management. */
 .student-portal .student-finance-heading h1{font-weight:500;color:var(--student-heading);letter-spacing:-.8px}

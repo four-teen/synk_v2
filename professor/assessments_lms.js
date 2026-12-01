@@ -21,6 +21,7 @@
   const followupModal = new bootstrap.Modal($('assessmentFollowupModal'));
   const detailFields = { title:$('assessmentTitle'), instructions:$('assessmentInstructions') };
   const bulkQuestions = window.synkSetupBulkQuestions({ room:() => questionLimit - state.questions.length, detailFields, addQuestions:addBulkQuestions });
+  window.synkSetupExamGenerator({getPeriod:() => state.period, periods, api, request:assessmentRequest});
   const compactCards = window.matchMedia('(max-width:767.98px)');
   let cardMenu = null, cardActionOrigin = null;
   const stamp = value => value ? String(value).replace(' ', 'T').slice(0,16) : '';
@@ -82,12 +83,14 @@
     }
     updateFloatingActions();
   }
-  async function api(action, payload = {}) {
+  function assessmentRequest(action, payload, accept, signal) {
+    return fetch(config.endpoint, { method:'POST', credentials:'same-origin', cache:'no-store', signal,
+      headers:{ 'Content-Type':'application/json', 'Accept':accept }, body:requestBody(action, payload) });
+  }
+  async function api(action, payload = {}, signal) {
     let response;
     try {
-      response = await fetch(config.endpoint, { method:'POST', credentials:'same-origin', cache:'no-store',
-        headers:{ 'Content-Type':'application/json', 'Accept':'application/json' },
-        body:requestBody(action, payload) });
+      response = await assessmentRequest(action, payload, 'application/json', signal);
     } catch { throw Error('The connection was interrupted. Your changes are still here; try again.'); }
     let data;
     try { data = await response.json(); } catch { throw Error('The workspace did not return a valid response. Your changes have been kept.'); }

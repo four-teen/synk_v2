@@ -6,6 +6,7 @@
   if (!root || !configNode) return;
   const config = JSON.parse(configNode.textContent);
   const {escape, labels, periods, dateTime, windowText, dateField, request} = window.synkOnlineAttendanceLms;
+  const feedback = window.synkLmsFeedback;
   const scheduleModal = bootstrap.Modal.getOrCreateInstance($('oaSessionModal'));
   const reviewModal = bootstrap.Modal.getOrCreateInstance($('oaReviewModal'));
   const state = {period:config.period, data:null, busy:false, edit:null, detail:null, reviewAction:null, key:''};
@@ -25,7 +26,7 @@
     $('oaNewSession').disabled = state.busy || !state.data;
     $('oaApply').disabled = state.busy || !state.data?.gradebook.can_apply || (rowsHaveScores() && !$('oaComponent').value);
     for (const id of ['oaRefresh','oaSaveSession','oaSaveReview']) $(id).disabled = state.busy;
-    root.querySelectorAll('[data-oa-period]').forEach(button => { button.disabled = state.busy; });
+    root.querySelectorAll('[data-oa-period],[data-oa-delete]').forEach(button => { button.disabled = state.busy; });
   }
   async function task(callback, errorId = 'oaError') {
     if (state.busy) return;
@@ -33,7 +34,7 @@
     updateControls();
     errorBox(errorId);
     try {
-      await callback();
+      return await callback();
     } catch (error) {
       errorBox(errorId,error.message);
     } finally {
@@ -56,6 +57,7 @@
         ${badge(session.state)}<div class="oa-actions">
           ${session.state === 'scheduled' ? `<button type="button" class="btn btn-sm btn-outline-secondary" data-oa-edit="${session.session_id}">Edit window</button>` : ''}
           <button type="button" class="btn btn-sm btn-outline-primary" data-oa-review="${session.session_id}" aria-label="Review ${escape(session.title)}">Review</button>
+          ${session.can_delete ? `<button type="button" class="btn btn-sm btn-outline-danger" data-oa-delete="${session.session_id}" aria-label="Delete ${escape(session.title || 'attendance session')}">Delete</button>` : ''}
         </div></li>`).join('')}</ul>` : '<p class="oa-empty">No attendance sessions scheduled for this period.</p>';
     const {closed_count:closedCount, rows} = data.totals;
     $('oaClosedCount').textContent = `${closedCount} closed session${closedCount === 1 ? '' : 's'}`;
@@ -164,6 +166,37 @@
     task(async () => { renderReview(await api('detail',{session_id:sessionId})); },'oaReviewError');
   }
 
+  async function deleteSession(session) {
+    if (!session?.can_delete) return;
+    const period = state.period;
+    const name = session.title || 'this session';
+    const totalsNotice = session.state === 'closed' ? ' This also removes the session from attendance totals.' : '';
+    const confirmed = await feedback.confirm({
+      title:'Delete attendance session?',
+      text:`Permanently delete “${name}” and its roster?${totalsNotice}`,
+      confirmText:'Delete session',cancelText:'Keep session',danger:true
+    });
+    if (!confirmed || period !== state.period) return;
+
+    const deleted = await task(async () => {
+      $('oaNotice').textContent = '';
+      const {session_id, version} = session;
+      try {
+        render(await api('delete',{session_id,version}));
+      } catch (error) {
+        if (error.status === 404 || error.status === 409) {
+          try { render(await api('get')); } catch {}
+        }
+        throw error;
+      }
+      $('oaNotice').textContent = 'Attendance session deleted.';
+      return true;
+    });
+    if (deleted) {
+      ($('oaSessions').querySelector('[data-oa-review]') ?? $('oaNewSession')).focus({preventScroll:true});
+    }
+  }
+
   root.addEventListener('click', event => {
     if (state.busy) return;
     const button = event.target.closest('button');
@@ -171,6 +204,7 @@
     if (button.dataset.oaPeriod) load(button.dataset.oaPeriod);
     if (button.dataset.oaEdit) schedule(state.data.sessions.find(session => session.session_id === Number(button.dataset.oaEdit)));
     if (button.dataset.oaReview) review(Number(button.dataset.oaReview));
+    if (button.dataset.oaDelete) deleteSession(state.data.sessions.find(session => session.session_id === Number(button.dataset.oaDelete)));
     if (button.dataset.oaCorrect) reviewForm('correct',Number(button.dataset.oaCorrect));
   });
   $('oaRefresh').addEventListener('click',() => load(state.period));
