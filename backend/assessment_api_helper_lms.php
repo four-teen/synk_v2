@@ -12,13 +12,18 @@ function synk_assessment_request_lms(mysqli $conn, array $input): array
         || !hash_equals((string)$_SESSION['lms_assessment_csrf'], $input['csrf_token'])) throw new DomainException('Reload the assessment workspace before continuing.', 403);
     if (!is_array($input['context'] ?? null) || ($input['context']['view'] ?? '') !== 'assessments') throw new DomainException('Open Activities & assessments from your class workspace.', 403);
     $action = $input['action'] ?? null;
-    if (!is_string($action) || !in_array($action, ['list','detail','save','schedule','transfer','duplicate','archive','publish','close','submissions','missing_submissions','class_followup'], true)) throw new DomainException('Choose a valid assessment action.', 400);
+    if (!is_string($action) || !in_array($action, ['list','detail','save','schedule','transfer','duplicate','archive','publish','close','submissions','missing_submissions','class_followup','exam_sources','generate_exam'], true)) throw new DomainException('Choose a valid assessment action.', 400);
     $context = synk_professor_class_context_lms($conn, $input['context']);
     $lms = synk_database_connection_lms($conn);
     if (!synk_assessment_ready_lms($lms)) throw new DomainException('The assessment workspace is not ready yet. Contact your administrator.', 503);
     $payload = $input['payload'] ?? [];
     if (!is_array($payload)) throw new DomainException('Enter valid assessment details.', 400);
     if ($action === 'list') return ['assessments'=>synk_assessment_list_with_participation_lms($conn, $lms, $context)];
+    if ($action === 'exam_sources' || $action === 'generate_exam') {
+        require_once __DIR__.'/assessment_exam_helper_lms.php';
+        if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
+        return synk_assessment_exam_request_lms($lms,$context,$action,$payload);
+    }
     if (in_array($action,['publish','close','submissions','missing_submissions','class_followup'],true) && !synk_assessment_delivery_ready_lms($lms)) throw new DomainException('Assessment delivery storage is not ready yet.',503);
     if ($action==='class_followup' && $payload) throw new DomainException('Generate the class report without assessment or student selectors.',400);
     if ($action==='missing_submissions' && array_diff(array_keys($payload),['assessment_id'])) throw new DomainException('Choose an assessment from this class without extra student selectors.',400);

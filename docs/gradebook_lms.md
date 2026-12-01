@@ -16,11 +16,10 @@ its students and historical scores are not imported.
 Open **Grade Book → Online Attendance**, choose Midterm or Final, and schedule a
 session with its opening and closing times in Philippine time. The server accepts
 one check-in per student from the opening time up to the closing time. In
-**Activities & assessments**, students use the green heart on their subject
-card to check in. The card shows **Submitted** after confirmation or **You missed
-attendance** after an eligible session closes without a check-in. Each scheduled
-window opens and closes automatically on the page, and **Attendance history**
-shows records from earlier sessions.
+**Activities & assessments**, a pulsing green check-in replaces **Attendance
+history** on the subject card when the window opens. The history link returns
+when the student's check-in is confirmed or the window expires. Students can
+see the result inside the subject or in **Attendance history**.
 
 The roster is captured when the professor saves the session. A newly enrolled
 student can check in during an open session. Closed sessions without a roster

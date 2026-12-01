@@ -9,6 +9,7 @@ let bulkSaveGate = null;
 const records = [], submissionRows = [], delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const check = (ok, message) => { if (!ok) throw Error(message); checks++; };
 const clone = value => JSON.parse(JSON.stringify(value));
+const examFileType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const phpString = value => "'" + value.replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
 async function evaluate(expression) {
   const response = await call('Runtime.evaluate', { expression, returnByValue:true, awaitPromise:true }, session);
@@ -184,6 +185,49 @@ async function checkQuestionPaste() {
   }
   check(await evaluate('document.querySelectorAll("[data-question]").length===0'), 'The imported and manual question cards still use the normal editor controls.');
 }
+async function checkExamGenerator() {
+  check(await evaluate(`(() => {
+    const bar = document.querySelector('.assessment-period-bar');
+    return bar.querySelector('.assessment-periods').getBoundingClientRect().right
+      <= bar.querySelector('#assessmentExamOpen').getBoundingClientRect().left;
+  })()`),'Generate exam sits beside the grading-period tabs.');
+  const close = async () => {
+    await until('!bootstrap.Modal.getInstance(document.querySelector("#assessmentExamModal"))._isTransitioning');
+    await click('#assessmentExamModal .modal-footer [data-bs-dismiss]');
+    await until('document.activeElement.id==="assessmentExamOpen"');
+  };
+  await click('#assessmentExamOpen');
+  await until('document.querySelector("#assessmentExamAvailable").textContent.includes("No eligible multiple-choice questions in Midterm")');
+  check(await evaluate('document.querySelector("#assessmentExamGenerate").disabled'),'An empty Midterm bank explains why it cannot generate an exam.');
+  await close();
+  await click('[data-period="final"]');
+  await click('#assessmentExamOpen');
+  await until('!document.querySelector("#assessmentExamCount").disabled');
+  check(await evaluate(`document.querySelector('#assessmentExamTitle').textContent === 'Generate Final exam'
+    && [...document.querySelector('#assessmentExamSource').options].map(option=>option.textContent).join('|')
+      === 'All Midterm and Final assessments|Programming quiz · Midterm · 2 available|Programming exam · Final · 2 available'
+    && document.querySelector('#assessmentExamCount').max === '4'`),'The Final exam defaults to both periods and labels individual sources.');
+  await fill('#assessmentExamSource','803','change');
+  await fill('#assessmentExamCount','3');
+  await click('#assessmentExamGenerate');
+  check(await evaluate('document.querySelector("#assessmentExamCount").validity.rangeOverflow')
+    && !requests.some(request=>request.action==='generate_exam'),'The item count respects the selected assessment’s limit.');
+  await fill('#assessmentExamSource','0','change');
+  await fill('#assessmentExamCount','3');
+  await click('#assessmentExamGenerate');
+  await until('!document.querySelector("#assessmentExamResult").hidden');
+  check(await evaluate(`document.querySelector('#assessmentExamDownload').href.startsWith('blob:')
+    && document.querySelector('#assessmentExamDownload').download==='CS-111-Final-Exam-CAFE0001.docx'
+    && document.querySelector('#assessmentExamKey').value.endsWith('1. C\\n2. A\\n3. B')`),
+    'The dialog offers an editable Word file and its matching key separately.');
+  for (const width of [390,320]) {
+    await call('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:true},session);
+    check(await evaluate('document.documentElement.scrollWidth<=innerWidth && document.querySelector("#assessmentExamModal .modal-content").getBoundingClientRect().width<=innerWidth'),
+      'The exam form and download controls fit at '+width+'px.');
+  }
+  await close();
+  await call('Emulation.setDeviceMetricsOverride',{width:1440,height:1100,deviceScaleFactor:1,mobile:false},session);
+}
 async function checkBulkQuestions() {
   const quizItems = Array.from({length:25}, (_, index) => {
     const n = index + 1;
@@ -333,6 +377,17 @@ function api(request) {
   check(JSON.stringify(request.context) === JSON.stringify(pageConfig.context) && request.csrf_token === pageConfig.csrf_token,
     'The editor carries its signed class context and CSRF token for every request.');
   const payload = request.payload || {}, found = records.find(item => item.assessment_id === payload.assessment_id);
+  if (request.action === 'exam_sources') {
+    return payload.grading_period === 'final'
+      ? {ok:true,item_count:4,sources:[{assessment_id:803,title:'Programming quiz',grading_period:'midterm',item_count:2},
+          {assessment_id:804,title:'Programming exam',grading_period:'final',item_count:2}]}
+      : {ok:true,item_count:0,sources:[]};
+  }
+  if (request.action === 'generate_exam') {
+    check(payload.grading_period==='final' && payload.assessment_id===0 && payload.item_count===3,
+      'The Final exam request draws from the combined pool by default.');
+    return {ok:true,filename:'CS-111-Final-Exam-CAFE0001.docx',answer_key:'CAB'};
+  }
   if (request.action === 'list') return { ok:true, assessments:records.filter(item=>item.status!=='archived').map(item=>({ ...clone(item), question_count:item.questions.length, student_count:28, answered_count:item.status==='draft'?0:12 })) };
   if (request.action === 'detail') return { ok:true, assessment:clone(found) };
   if (request.action === 'class_followup') {
@@ -378,10 +433,50 @@ async function main() {
   if (response.status!==200 || /Parse error|Fatal error|xdebug-error/i.test(html)) throw Error('The actual assessment page failed to render: ' + html.slice(0,300));
   const match=html.match(/<script id="assessmentConfig" type="application\/json">(.*?)<\/script>/s);
   if (!match) throw Error('Assessment page configuration is missing.');pageConfig=JSON.parse(match[1]);
+  const attendanceResponse=await fetch(`http://localhost/synk/tmp/${path.basename(route)}?qa=${token}&case=attendance`);
+  const attendanceHtml=await attendanceResponse.text();
+  const attendanceSettings=attendanceHtml.match(/<script id="onlineAttendanceConfig" type="application\/json">(.*?)<\/script>/s);
+  check(attendanceResponse.ok && !!attendanceSettings,'The actual professor attendance page renders with its signed configuration.');
+  const attendanceConfig=JSON.parse(attendanceSettings[1]);
+  const attendanceRequests=[];
+  const sampleWindow={opens_at:'2026-11-27T04:00:00Z',closes_at:'2026-11-27T04:15:00Z',version:1};
+  const attendanceSessions=[
+    {...sampleWindow,session_id:501,title:'Unanswered scheduled session',state:'scheduled',can_delete:true},
+    {...sampleWindow,session_id:502,title:'Session with a check-in',state:'open',can_delete:false},
+    {...sampleWindow,session_id:503,title:'Session with a late check-in',state:'open',can_delete:true}
+  ];
+  function attendanceApi(request) {
+    attendanceRequests.push(request);
+    check(JSON.stringify(request.context)===JSON.stringify(attendanceConfig.context)
+      && request.csrf_token===attendanceConfig.csrf_token && request.payload.grading_period===attendanceConfig.period,
+      'Attendance actions use the signed class, grading period and CSRF token.');
+    if (request.action==='delete') {
+      const record=attendanceSessions.find(row=>row.session_id===request.payload.session_id);
+      check(record?.can_delete && request.payload.version===record.version,'Delete submits the displayed session ID and version.');
+      if (record.session_id===503) {
+        record.can_delete=false;
+        return {ok:false,status:409,message:'A student has already checked in. This session cannot be deleted.'};
+      }
+      attendanceSessions.splice(attendanceSessions.indexOf(record),1);
+    }
+    return {ok:true,grading_period:attendanceConfig.period,sessions:attendanceSessions,
+      totals:{closed_count:0,scored_count:0,rows:[]},gradebook:{components:[],can_apply:false,state:'unassigned'}};
+  }
   const executable = [process.env['ProgramFiles(x86)']+'\\Microsoft\\Edge\\Application\\msedge.exe',process.env.ProgramFiles+'\\Google\\Chrome\\Application\\chrome.exe'].find(fs.existsSync);
   if (!executable) throw Error('Edge or Chrome is required.');
   browser=spawn(executable,['--headless=new','--disable-gpu','--disable-extensions','--no-first-run','--no-default-browser-check','--remote-debugging-port=0',`--user-data-dir=${profile}`,'about:blank'],{windowsHide:true,stdio:['ignore','ignore','pipe']});
-  const socket=await new Promise((resolve,reject)=>{let log='';const timer=setTimeout(()=>reject(Error('Browser startup timed out.')),15000);browser.stderr.on('data',data=>{log+=data;const match=log.match(/DevTools listening on (ws:\/\/[^\s]+)/);if(match){clearTimeout(timer);resolve(match[1]);}});browser.on('error',reject);});
+  const portFile=path.join(profile,'DevToolsActivePort');
+  let socket, startupError;
+  browser.stderr.resume();
+  browser.on('error',error=>{startupError=error;});
+  for (let attempt=0;attempt<200&&!socket&&!startupError;attempt++) {
+    if (fs.existsSync(portFile)) {
+      const [port,socketPath]=fs.readFileSync(portFile,'utf8').trim().split(/\r?\n/);
+      if(Number(port)>0&&socketPath?.startsWith('/devtools/browser/')) socket=`ws://127.0.0.1:${port}${socketPath}`;
+    }
+    if (!socket) await delay(100);
+  }
+  if (!socket) throw startupError || Error('Browser startup timed out.');
   ws=new WebSocket(socket);await new Promise((resolve,reject)=>{ws.addEventListener('open',resolve,{once:true});ws.addEventListener('error',reject,{once:true});});
   let sequence=0;
   call=(method,params={},sessionId)=>new Promise((resolve,reject)=>{const id=++sequence,timer=setTimeout(()=>{pending.delete(id);reject(Error('Browser timeout: '+method));},15000);pending.set(id,{resolve,reject,timer});ws.send(JSON.stringify({id,method,params,...(sessionId?{sessionId}:{})}));});
@@ -389,13 +484,24 @@ async function main() {
     const message=JSON.parse(event.data);
     if(pending.has(message.id)){const item=pending.get(message.id);pending.delete(message.id);clearTimeout(item.timer);message.error?item.reject(Error(message.error.message)):item.resolve(message.result);}
     if(message.method==='Runtime.exceptionThrown')errors.push(message.params.exceptionDetails.exception?.description||message.params.exceptionDetails.text);
-    if(message.method==='Network.responseReceived'&&message.params.response.status>=400&&message.params.response.url.startsWith('http://localhost/')&&!message.params.response.url.includes('assessments_api_lms.php'))failures.push(message.params.response.url);
+    if(message.method==='Network.responseReceived'&&message.params.response.status>=400&&message.params.response.url.startsWith('http://localhost/')
+      && !['assessments_api_lms.php','online_attendance_api_lms.php'].some(endpoint=>message.params.response.url.includes(endpoint)))failures.push(message.params.response.url);
     if(message.method==='Page.javascriptDialogOpening'){errors.push('Unexpected native dialog: '+message.params.type);call('Page.handleJavaScriptDialog',{accept:true},session).catch(error=>errors.push(error.message));}
     if(message.method==='Fetch.requestPaused')(async()=>{
-      const { requestId,request }=message.params,isApi=request.url.includes('assessments_api_lms.php');
+      const {requestId,request}=message.params;
+      const isAttendance=request.url.includes('online_attendance_api_lms.php');
+      const isApi=isAttendance || request.url.includes('assessments_api_lms.php');
       const apiRequest=isApi ? JSON.parse(request.postData) : null;
-      const data=isApi ? api(apiRequest) : html;
+      const data=isApi ? (isAttendance ? attendanceApi(apiRequest) : api(apiRequest))
+        : (new URL(request.url).searchParams.get('view')==='attendance' ? attendanceHtml : html);
       if (apiRequest?.action === 'save' && bulkSaveGate) await bulkSaveGate;
+      if (apiRequest?.action === 'generate_exam' && data.ok) {
+        await call('Fetch.fulfillRequest',{requestId,responseCode:200,responseHeaders:[
+          {name:'Content-Type',value:examFileType},{name:'Content-Disposition',value:'attachment; filename="'+data.filename+'"'},
+          {name:'X-Synk-Exam-Key',value:data.answer_key}
+        ],body:Buffer.from('Word download fixture').toString('base64')},session);
+        return;
+      }
       const status=isApi?(data.status||200):200;if(isApi)delete data.status;
       await call('Fetch.fulfillRequest',{requestId,responseCode:status,responseHeaders:[{name:'Content-Type',value:isApi?'application/json':'text/html; charset=utf-8'}],body:Buffer.from(isApi?JSON.stringify(data):data).toString('base64')},session);
     })().catch(error=>errors.push(error.stack));
@@ -403,12 +509,14 @@ async function main() {
   const target=await call('Target.createTarget',{url:'about:blank'});session=(await call('Target.attachToTarget',{targetId:target.targetId,flatten:true})).sessionId;
   await call('Page.enable',{},session);await call('Runtime.enable',{},session);await call('Network.enable',{},session);
   await call('Emulation.setDeviceMetricsOverride',{width:1440,height:1100,deviceScaleFactor:1,mobile:false},session);
-  await call('Fetch.enable',{patterns:[{urlPattern:'http://localhost/synk/professor/class_lms.php*',resourceType:'Document'},{urlPattern:'http://localhost/synk/professor/assessments_api_lms.php'}]},session);
+  await call('Fetch.enable',{patterns:[{urlPattern:'http://localhost/synk/professor/class_lms.php*',resourceType:'Document'},
+    {urlPattern:'http://localhost/synk/professor/assessments_api_lms.php'},{urlPattern:'http://localhost/synk/professor/online_attendance_api_lms.php'}]},session);
   await call('Page.navigate',{url:'http://localhost/synk/professor/class_lms.php?'+new URLSearchParams(pageConfig.context)},session);
   await until('document.readyState==="complete" && document.querySelector("#assessmentList").getAttribute("aria-busy")==="false" && document.querySelector("#assessmentWorkspace").getAttribute("aria-busy")==="false"');
   check(await evaluate('document.querySelector("#assessmentList").innerText.includes("No Midterm assessments")'),'The first visit displays an honest empty Midterm state.');
   check(await evaluate('(()=>{const m=document.querySelector("[data-period=midterm]"),f=document.querySelector("[data-period=final]");return getComputedStyle(m).backgroundColor!==getComputedStyle(f).backgroundColor && getComputedStyle(m).getPropertyValue("--period-color")!==getComputedStyle(f).getPropertyValue("--period-color") && m.getAttribute("aria-pressed")==="true";})()'),'Midterm and Final have distinct colors and an accessible selected state.');
   check(await evaluate('document.querySelector("#assessmentFloatingActions").hidden'),'The draft library has no floating save bar.');
+  await checkExamGenerator();
   await click('[data-period="final"]');await click('#assessmentNew');
   check(await evaluate('document.querySelector("[data-period=final]").getAttribute("aria-pressed")==="true" && document.querySelector("[data-period=midterm]").getAttribute("aria-pressed")==="false"'),'Changing periods moves the selected state to Final.');
   check(await evaluate('document.querySelector("#assessmentPeriod").value==="final"'),'A new draft inherits the selected grading period.');
@@ -663,9 +771,30 @@ async function main() {
   const clip=await evaluate('(()=>{const r=document.querySelector("#assessmentWorkspace").getBoundingClientRect();return {x:r.x+scrollX,y:r.y+scrollY,width:r.width,height:r.height,scale:1};})()');
   const shot=await call('Page.captureScreenshot',{format:'png',captureBeyondViewport:true,clip},session);fs.writeFileSync(path.join(root,'.tmp','assessment-drafts_lms.png'),Buffer.from(shot.data,'base64'));
   await checkBulkQuestions();
+  await call('Page.navigate',{url:'http://localhost/synk/professor/class_lms.php?'+new URLSearchParams(attendanceConfig.context)},session);
+  await until(`document.querySelector('[data-oa-delete="501"]')?.disabled === false`);
+  check(await evaluate(`[...document.querySelectorAll('[data-oa-delete]')].map(button=>button.dataset.oaDelete).join(',')==='501,503'
+    && !!document.querySelector('[data-oa-review="502"]')`),'Only sessions with no check-ins offer Delete.');
+  await call('Emulation.setDeviceMetricsOverride',{width:390,height:900,deviceScaleFactor:1,mobile:true},session);
+  check(await evaluate('document.documentElement.scrollWidth<=innerWidth'),'The attendance session actions fit on mobile.');
+  await click('[data-oa-delete="501"]');
+  await until('document.querySelector(".swal2-title")?.textContent==="Delete attendance session?"');
+  await answerDialog(false);
+  check(!attendanceRequests.some(request=>request.action==='delete'),'Keeping the session does not send a deletion.');
+  await click('[data-oa-delete="501"]');
+  await answerDialog();
+  await until(`!document.querySelector('[data-oa-review="501"]') && document.activeElement.dataset.oaReview==='502'`);
+  check(await evaluate('document.querySelector("#oaNotice").textContent==="Attendance session deleted."'),
+    'Confirmation removes the empty session and restores focus to the list.');
+  await click('[data-oa-delete="503"]');
+  await answerDialog();
+  await until(`!document.querySelector('[data-oa-delete="503"]') && !document.querySelector('#oaError').hidden`);
+  check(await evaluate(`!!document.querySelector('[data-oa-review="503"]') && document.querySelector('#oaError').textContent.includes('already checked in')`)
+    && attendanceRequests.slice(-2).map(request=>request.action).join(',')==='delete,get',
+    'A check-in arriving before deletion preserves the session and refreshes its available actions.');
   check(!errors.length,'No browser errors: '+errors.join('\n'));check(!failures.length,'Local assessment assets load: '+failures.join('\n'));
   check(requests.some(request=>request.action==='save')&&requests.some(request=>request.action==='archive'),'The editor exercises both save and archive actions.');
-  console.log(`LMS assessment browser: ${checks} checks passed, including bulk import, authoring, preview, revisions, duplication, archiving, and mobile layout.`);
+  console.log(`Professor LMS browser: ${checks} checks passed, including assessments and online attendance deletion.`);
 }
 main().catch(async error=>{
   console.error(error.stack);
@@ -681,5 +810,5 @@ main().catch(async error=>{
   for(const item of pending.values())clearTimeout(item.timer);if(fs.existsSync(route))fs.unlinkSync(route);
   const resolved=path.resolve(profile),allowed=path.resolve(root,'.tmp')+path.sep;
   if(!resolved.startsWith(allowed)||path.basename(resolved)!==`assessment-browser-${tag}_lms`)throw Error('Unexpected browser profile path.');
-  if(fs.existsSync(resolved))fs.rmSync(resolved,{recursive:true,force:true,maxRetries:5,retryDelay:200});
+  await fs.promises.rm(resolved,{recursive:true,force:true,maxRetries:10,retryDelay:200});
 });

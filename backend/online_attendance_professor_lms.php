@@ -26,7 +26,7 @@ function synk_online_attendance_workspace_lms(mysqli $lms, array $context, strin
     return [
         'server_time'=>synk_online_attendance_iso_lms($now),'grading_period'=>$period,
         'sessions'=>array_map(static function (array $row) use ($now): array {
-            return synk_online_attendance_public_session_lms($row,$now);
+            return synk_online_attendance_public_session_lms($row,$now)+['can_delete'=>(bool)$row['can_delete']];
         },$sessions),
         'totals'=>$totals,
         'gradebook'=>[
@@ -56,6 +56,7 @@ function synk_online_attendance_professor_request_lms(mysqli $core, array $input
         'edit'=>['session_id','version','title','opens_at','closes_at'],
         'correct'=>['session_id','version','student_id','status','reason'],
         'cancel'=>['session_id','version','reason'],
+        'delete'=>['session_id','version'],
         'apply'=>['component_id','version','scheme_version','attendance_digest'],
     ];
     $action = $input['action'] ?? null;
@@ -84,6 +85,8 @@ function synk_online_attendance_professor_request_lms(mysqli $core, array $input
             $result['saved_session_id'] = synk_online_attendance_schedule_lms($lms,$id,$payload,$students,$actor,$action === 'edit');
         } elseif ($action === 'correct' || $action === 'cancel') {
             $result['saved_session_id'] = synk_online_attendance_review_lms($lms,$id,$payload,$actor,$action === 'cancel');
+        } elseif ($action === 'delete') {
+            $result['deleted_session_id'] = synk_online_attendance_delete_lms($lms,$id,$payload);
         } elseif ($action === 'apply') {
             if (!$attendance) throw new DomainException('Close an attendance session before applying scores.',422);
             // Lock the grade scheme and book before the first consistent read

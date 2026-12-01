@@ -71,6 +71,37 @@ try {
     $copy=synk_assessment_duplicate_lms($lms,$context,['assessment_id'=>$id,'version'=>2,'grading_period'=>'midterm'],$actor);
     $check($copy['assessment_id']!==$id&&$copy['grading_period']==='midterm'&&$copy['title']==='Copy of Edited quiz'
         &&$copy['opens_at']===null&&$copy['due_at']===null&&$copy['questions'][0]['answer_key']===1,'Duplicate copies questions and keys into the selected period, with clear dates.');
+    $lms->savepoint('exam_periods');
+    try {
+        $finalPrompt='Which value can be used as a Final answer?';
+        $finalQuestion=array_replace($sample['questions'][0],['prompt'=>$finalPrompt,'answer_key'=>2]);
+        synk_assessment_save_lms($lms,$context,array_replace($sample,['grading_period'=>'final','title'=>'Final question bank',
+            'questions'=>[$finalQuestion]]),$actor);
+        $examRequest=['csrf_token'=>$_SESSION['lms_assessment_csrf'],'context'=>$params,'action'=>'exam_sources'];
+        $midtermExam=synk_assessment_request_lms($conn,$examRequest+['payload'=>['grading_period'=>'midterm']]);
+        $finalExam=synk_assessment_request_lms($conn,$examRequest+['payload'=>['grading_period'=>'final']]);
+        $check($midtermExam['item_count']===1 && $finalExam['item_count']===2,
+            'Final combines both banks and counts copied questions once.');
+        $mixedExam=synk_assessment_request_lms($conn,array_replace($examRequest,['action'=>'generate_exam',
+            'payload'=>['grading_period'=>'final','assessment_id'=>0,'item_count'=>2]]));
+        $examFile=tempnam(sys_get_temp_dir(),'synk-mixed-exam-');
+        try {
+            file_put_contents($examFile,$mixedExam['document']);
+            $word=new ZipArchive();
+            $check($word->open($examFile)===true,'The mixed Final exam downloads as Word.');
+            try {
+                $body=$word->getFromName('word/document.xml');
+                $midtermPosition=strpos($body,$sample['questions'][0]['prompt']);
+                $finalPosition=strpos($body,$finalPrompt);
+                $check($midtermPosition!==false && $finalPosition!==false && strpos($body,'Final Examination')!==false
+                    && $mixedExam['answer_key']===($midtermPosition<$finalPosition ? 'BC' : 'CB'),
+                    'The generated Final exam contains both periods with the correct key in its printed order.');
+            } finally { $word->close(); }
+        } finally { unlink($examFile); }
+    } finally {
+        $lms->query('ROLLBACK TO SAVEPOINT exam_periods');
+        $lms->release_savepoint('exam_periods');
+    }
     $assignmentRecord=synk_assessment_save_lms($lms,$context,$assignment,$actor);
     $check($assignmentRecord['total_points']===100.25&&$assignmentRecord['questions']===[],'Assignments save independently of quizzes.');
     synk_assessment_archive_lms($lms,$context,['assessment_id'=>$copy['assessment_id'],'version'=>1],$actor);

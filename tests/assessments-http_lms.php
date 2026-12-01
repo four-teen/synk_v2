@@ -37,10 +37,20 @@ PHP;
 file_put_contents($route,str_replace(['QA_TOKEN','CORE_DB','CLASS_HELPER'],[var_export($token,true),var_export($root.'/backend/db.php',true),var_export($root.'/backend/professor_class_helper_lms.php',true)],$bootstrap));
 $request=static function(string $url,?string $body=null,bool $cookies=true,string $method='POST')use($cookieJar):array{
     $curl=curl_init($url);$options=[CURLOPT_RETURNTRANSFER=>true,CURLOPT_HEADER=>false,CURLOPT_TIMEOUT=>20,CURLOPT_FOLLOWLOCATION=>false];
+    $headers=[];
+    $options[CURLOPT_HEADERFUNCTION]=static function ($curl,string $line) use (&$headers): int {
+        $parts=explode(':',$line,2);
+        if(count($parts)===2) $headers[strtolower($parts[0])]=trim($parts[1]);
+        return strlen($line);
+    };
     if($cookies){$options[CURLOPT_COOKIEJAR]=$cookieJar;$options[CURLOPT_COOKIEFILE]=$cookieJar;}
     if($method==='POST'){$options[CURLOPT_POST]=true;$options[CURLOPT_POSTFIELDS]=$body??'';$options[CURLOPT_HTTPHEADER]=['Content-Type: application/json'];}
     curl_setopt_array($curl,$options);$text=curl_exec($curl);if($text===false)throw new RuntimeException(curl_error($curl));
-    $status=curl_getinfo($curl,CURLINFO_HTTP_CODE);curl_close($curl);$data=json_decode($text,true);
+    $status=curl_getinfo($curl,CURLINFO_HTTP_CODE);curl_close($curl);
+    if (($headers['content-type']??'')==='application/vnd.openxmlformats-officedocument.wordprocessingml.document') {
+        return ['status'=>$status,'document'=>$text,'headers'=>$headers];
+    }
+    $data=json_decode($text,true);
     if(!is_array($data))throw new RuntimeException('Invalid API JSON: '.substr($text,0,300));return ['status'=>$status,'data'=>$data];
 };
 $bootstrapUrl='http://localhost/synk/tmp/'.basename($route).'?qa='.$token;
@@ -71,6 +81,84 @@ try {
     $check($r['status']===200&&$r['data']['assessment']['grading_period']==='midterm'&&$r['data']['assessment']['opens_at']===null,'HTTP duplication preserves questions but clears draft dates.');
     $check($r['data']['assessment']['questions'][0]['prompt']===$sample['questions'][0]['prompt'],'Real database duplication preserves code formatting exactly.');
     $copyId=$r['data']['assessment']['assessment_id'];
+    $examPrompt='Identify the shortest source label '.$tag.'.';
+    $longPrompt='Which statement is most accurate '.$tag.'?';
+    $codePrompt=$examPrompt."\n\n```python\n\nlabels = ['CPU', 'RAM']\n   \nif labels:\n    print(labels[1])\n\n```\n\nWhat label is printed?";
+    $shortExamItem=['question_type'=>'multiple_choice','prompt'=>$codePrompt,'points'=>1,
+        'options'=>['CPU','RAM','Cache','Disk'],'answer_key'=>1];
+    $longExamItem=['question_type'=>'multiple_choice','prompt'=>$longPrompt,'points'=>1,
+        'options'=>['The process can be understood by breaking it down into smaller and independently testable steps.',
+            'The details must be discarded before any behavior can be understood.','Repeat the first step.','Ignore the problem.'],'answer_key'=>0];
+    $exam=$call('save',['grading_period'=>'midterm','assessment_type'=>'exam','title'=>$tag.' Exam',
+        'questions'=>[$shortExamItem,$longExamItem,$shortExamItem,$sample['questions'][1]]]);
+    $check($exam['status']===200,'Unable to prepare the exam question fixture.');
+    $examId=$exam['data']['assessment']['assessment_id'];
+    $resources=$call('exam_sources',['grading_period'=>'midterm']);
+    $examSources=array_column($resources['data']['sources'],null,'assessment_id');
+    $check($resources['status']===200 && $examSources[$examId]['item_count']===2 && $examSources[$examId]['grading_period']==='midterm'
+        && $examSources[$copyId]['item_count']===1 && !isset($examSources[$id]),
+        'The Midterm bank counts unique Midterm questions only.');
+    $combined=$call('exam_sources',['grading_period'=>'final']);
+    $combinedSources=array_column($combined['data']['sources'],null,'assessment_id');
+    $check($combined['status']===200 && $combinedSources[$examId]['grading_period']==='midterm'
+        && $combinedSources[$copyId]['grading_period']==='midterm' && $combinedSources[$id]['grading_period']==='final',
+        'The Final bank lists eligible assessments from both periods.');
+    $generate=['grading_period'=>'midterm','assessment_id'=>$examId,'item_count'=>2];
+    $check($call('generate_exam',array_replace($generate,['assessment_id'=>$id,'item_count'=>1]))['status']===422
+        && $call('generate_exam',array_replace($generate,['item_count'=>3]))['status']===422
+        && $call('generate_exam',$generate,['csrf_token'=>'bad'])['status']===403,
+        'Exam generation enforces period, available item count and authorization.');
+    $finalFromMidterm=$call('generate_exam',array_replace($generate,['grading_period'=>'final']));
+    $check($finalFromMidterm['status']===200 && strpos($finalFromMidterm['headers']['content-disposition'],'-Final-Exam-')!==false,
+        'A Midterm assessment can supply questions for a Final exam labeled Final.');
+    $beforeExam=$lmsSnapshot();
+    $export=$call('generate_exam',$generate);
+    $check($export['status']===200 && preg_match('/filename="[^"]+-Midterm-Exam-[A-F0-9]{8}\.docx"/',$export['headers']['content-disposition'])
+        && $beforeExam===$lmsSnapshot(),'The exam downloads as Word and does not write to LMS records.');
+    $examPath=tempnam(sys_get_temp_dir(),'synk-exam-test-');
+    try {
+        file_put_contents($examPath,$export['document']);
+        $document=new ZipArchive();
+        $check($document->open($examPath)===true,'The Word response is a valid package.');
+        try {
+            $word=new DOMDocument();
+            $check($word->loadXML($document->getFromName('word/document.xml'),LIBXML_NONET),'The generated Word body is valid XML.');
+            $xpath=new DOMXPath($word);
+            $xpath->registerNamespace('w','http://schemas.openxmlformats.org/wordprocessingml/2006/main');
+            $nameLine=$xpath->query('//w:body/w:p[starts-with(normalize-space(.),"Name:")]')->item(0);
+            $check($nameLine instanceof DOMElement && !$xpath->query('preceding-sibling::w:p//w:sz[@w:val="20"]',$nameLine)->length,
+                'Exam body sizing starts at the student information line.');
+            $bodyParagraphs=$xpath->query('self::w:p | following-sibling::w:p | following-sibling::w:tbl//w:p',$nameLine);
+            foreach ($bodyParagraphs as $paragraph) {
+                $check($xpath->evaluate('w:pPr/w:rPr/w:sz/@w:val="20" and not(.//w:r[not(w:rPr/w:sz/@w:val="20")])',$paragraph),
+                    'Exam body paragraphs and choices use 10 pt through the signature blocks.');
+            }
+            $table=$xpath->query('//w:body/w:tbl');
+            $check($table->length===1 && $xpath->query('./w:tr/w:tc',$table->item(0))->length===4
+                && strpos($table->item(0)->textContent,'CPU')!==false,
+                'Short options print in one two-by-two table per question.');
+            $codeQuestion=$xpath->query('//w:body/w:p[.//w:t="What label is printed?"]')->item(0);
+            $check($codeQuestion instanceof DOMElement && $xpath->query('.//w:br',$codeQuestion)->length===4
+                && $xpath->query('.//w:t[.="    print(labels[1])"]',$codeQuestion)->length===1,
+                'Code prints one line at a time with its indentation and with no empty lines around the block.');
+            $check($xpath->evaluate('string(w:pPr/w:spacing/@w:before)',$codeQuestion)==='0'
+                && $xpath->query('./w:tr[last()]/w:tc/w:p[w:pPr/w:spacing/@w:after="0"]',$table->item(0))->length===2
+                && $xpath->query('//w:body/w:p[.//w:t="Ignore the problem."][w:pPr/w:spacing/@w:after="0"]')->length===1,
+                'The next question follows directly after the final choice in both layouts.');
+            $body=$xpath->query('//w:body')->item(0)->textContent;
+            $check(substr_count($body,$examPrompt)===1 && substr_count($body,$longPrompt)===1
+                && strpos($body,'GENERAL INSTRUCTIONS')!==false && strpos($body,'Program Chairperson')!==false
+                && strpos($body,'{{EXAM_')===false && strpos($body,'Answer key')===false,
+                'The document fills the questionnaire template and excludes duplicate items and student-visible keys.');
+            $printedKey='';
+            foreach ($xpath->query('//w:body/w:p') as $paragraph) {
+                if (strpos($paragraph->textContent,$examPrompt)!==false) $printedKey.='B';
+                if (strpos($paragraph->textContent,$longPrompt)!==false) $printedKey.='A';
+            }
+            $check(strlen($printedKey)===2 && $export['headers']['x-synk-exam-key']===$printedKey,
+                'The private answer key follows the generated question order.');
+        } finally { $document->close(); }
+    } finally { unlink($examPath); }
     foreach ([['csrf_token'=>'bad'],['csrf_token'=>['bad']],['context'=>array_replace($session['context'],['semester'=>$session['context']['semester']==='1'?'2':'1'])],
         ['context'=>array_diff_key($session['context'],['signature'=>true])]] as $bad) {
         $r=$call('detail',['assessment_id'=>$id],$bad);$check($r['status']===403&&empty($r['data']['assessment']),'A CSRF or signed-class failure must not reveal draft questions.');
