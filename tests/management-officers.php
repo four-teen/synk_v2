@@ -131,6 +131,38 @@ try{
  $insideRows=array_column(synk_management_officers_list($db,$scope),'student_id');
  $check(count($insideRows)===2 && !in_array((string)$outsideStudent,array_map('strval',$insideRows),true),'Another organization’s officer appeared in the list.');
  $session($manager);$existing=$insert('tbl_useraccount',['username'=>'Existing staff','email'=>strtolower($tag).'payer@sksu.edu.ph','password'=>'unused','role'=>'professor','status'=>'active']);$reject(static function()use($db,$scope,$grantInput,$other){$grantInput['student_id']=(string)$other;unset($grantInput['revision']);synk_management_officer_write($db,$scope,'officer_save',$grantInput);},'Existing shared account was taken over.');
+ $evaluationStudent=$insert('tbl_student_management',['student_number'=>$tag.'E','first_name'=>'Evaluation','last_name'=>$tag,
+     'email_address'=>strtolower($tag).'evaluation@sksu.edu.ph','source_sheet_name'=>'DEAN MANUAL',
+     'program_id'=>$college['program_id'],'ay_id'=>$period['ay_id'],'semester'=>$period['semester']]);
+ $evaluationInput=$input(['student_id'=>(string)$evaluationStudent,'can_check_evaluations'=>'1','expires_on'=>$grantInput['expires_on']]);
+ $reject(static function()use($db,$scope,$evaluationInput){
+     synk_management_officer_write($db,$scope,'officer_save',$evaluationInput+['can_view'=>'1','can_manage_exemptions'=>'1']);
+ },'Evaluation-only access was accepted with financial or exemption permissions.');
+ synk_management_officer_write($db,$scope,'officer_save',$evaluationInput);
+ $grants=array_column(synk_management_officers_list($db,$scope),null,'student_id');
+ $evaluationGrant=$grants[$evaluationStudent];
+ $check($evaluationGrant['effective_status']==='Active' && (int)$evaluationGrant['can_check_evaluations']===1
+     && (int)$grants[$student]['can_check_evaluations']===0 && synk_management_operation_summary($evaluationGrant,'can_')==='Check faculty evaluation only',
+     'The dedicated operation was not saved or changed a previous grant.');
+ $evaluationAccount=(int)$evaluationGrant['user_id'];
+ $session($evaluationAccount);
+ $permissions=synk_management_require_permission($db,$scope,'student_directory');
+ $check($permissions['evaluation_only'] && $permissions['check_evaluations'] && !$permissions['view'] && !$permissions['manage_exemptions'],
+     'The evaluation checker did not get the limited directory.');
+ foreach(['dashboard','records','student_records','student_permits','payments','payment_corrections','exemptions',
+     'manage_exemptions','officers','setup','reports','events','contributions','violations','attendance'] as $operation) {
+     $reject(static function()use($db,$scope,$operation){synk_management_require_permission($db,$scope,$operation);},
+         'An evaluation checker could access '.$operation.'.');
+ }
+ $db->query('UPDATE tbl_management_officers SET can_view=1,can_payments=1 WHERE user_id='.$evaluationAccount);
+ $permissions=synk_management_require_permission($db,$scope,'student_directory');
+ $check(!$permissions['view'] && !$permissions['payments'] && !synk_management_operation_allowed($permissions,'student_records'),
+     'A conflicting stored flag bypassed the evaluation-only restriction.');
+ $session($manager);
+ synk_management_officer_write($db,$scope,'officer_save',$evaluationInput+['revision'=>(string)$evaluationGrant['revision']]);
+ $stored=synk_management_officer_record($db,$evaluationAccount);
+ $check((int)$stored['can_view']===0 && (int)$stored['can_payments']===0 && (int)$stored['can_check_evaluations']===1,
+     'Editing an evaluation-only grant did not clear the other permissions.');
  $check(count(synk_student_login_find_directory($db,strtolower($tag).'@sksu.edu.ph'))===1,'Delegation modified the student profile.');
 }finally{$db->discard();$db->close();if(session_status()===PHP_SESSION_ACTIVE)session_destroy();}
 $check($snapshot()===$before,'Officer tests changed real shared profiles, accounts or Management records.');echo 'Management officers: ',$checks,' checks passed; all fixtures rolled back.',PHP_EOL;

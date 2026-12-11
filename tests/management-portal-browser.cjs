@@ -52,6 +52,8 @@ async function main() {
   let collectionDetailAttempts=0;
   let evaluationProgress={status:'SUBMITTED',faculty_count:1,submitted_count:1,label:'Submitted'};
   let importedEventId=0;
+  const studentSearches = [];
+  let studentSearchFailure = false;
   const call = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
     const id = ++sequence; const timer = setTimeout(() => { pending.delete(id); reject(Error(method + ' timed out.')); }, 20000);
     pending.set(id, { resolve, reject, timer }); ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
@@ -61,7 +63,27 @@ async function main() {
     if (msg.id && pending.has(msg.id)) { const p = pending.get(msg.id); pending.delete(msg.id); clearTimeout(p.timer); msg.error ? p.reject(Error(msg.error.message)) : p.resolve(msg.result); }
     if (msg.method === 'Runtime.exceptionThrown') errors.push(msg.params.exceptionDetails.exception?.description || msg.params.exceptionDetails.text);
     if (msg.method === 'Fetch.requestPaused') {
-      if (new URL(msg.params.request.url).pathname.endsWith('/management/events.php')) {
+      const requestUrl = new URL(msg.params.request.url);
+      if (requestUrl.pathname.endsWith('/management/students.php')) {
+        const filters = Object.fromEntries(requestUrl.searchParams);
+        studentSearches.push(filters);
+        const fragmentHeader = Object.entries(msg.params.request.headers)
+          .find(([name]) => name.toLowerCase() === 'x-management-student-results')?.[1];
+        (async () => {
+          let data = {status:503, response:'Temporary directory failure.'};
+          if (!studentSearchFailure) {
+            const query = new URLSearchParams({...filters, qa:token, scenario:'students_search'});
+            const response = await fetch(`http://localhost/synk/tmp/${path.basename(route)}?${query}`,
+              {headers:{'X-Management-Student-Results':fragmentHeader || ''}});
+            data = await response.json();
+            if (data.fixture_error) throw Error(data.fixture_error);
+          }
+          await call('Fetch.fulfillRequest', {requestId:msg.params.requestId,responseCode:data.status,
+            responseHeaders:[{name:'Content-Type',value:'text/html; charset=utf-8'}],body:Buffer.from(data.response).toString('base64')}, msg.sessionId);
+        })().catch(error => errors.push(error.message));
+        return;
+      }
+      if (requestUrl.pathname.endsWith('/management/events.php')) {
         call('Fetch.fulfillRequest',{requestId:msg.params.requestId,responseCode:200,responseHeaders:[{name:'Content-Type',value:'text/html'}],
           body:Buffer.from('<!doctype html><title>Events list</title>').toString('base64')},msg.sessionId).catch(e=>errors.push(e.message));
         return;
@@ -636,11 +658,45 @@ async function main() {
   })()`), 'The mobile student card is missing the evaluation status or has misaligned badges.');
   await screenshot('management-students-320.png');
   await navigate('students_page'); check(await evaluate('document.querySelectorAll("tbody tr").length===3 && document.querySelector(".management-pagination").textContent.includes("Page 2 of 2")'), 'Student second page is incorrect.');
-  await evaluate('window.studentFilterSubmissions=[];window.captureStudentFilter=event=>{event.preventDefault();studentFilterSubmissions.push(Object.fromEntries(new FormData(event.target)))};document.getElementById("management-student-filters").addEventListener("submit",captureStudentFilter);document.getElementById("student-search").value="new name";document.getElementById("student-search").dispatchEvent(new Event("input"))');
-  await until('studentFilterSubmissions.length===1');
-  await evaluate('document.getElementById("student-page-size").value="50";document.getElementById("student-page-size").dispatchEvent(new Event("change"))');
-  check(await evaluate('studentFilterSubmissions.length===2 && studentFilterSubmissions[0].search==="new name" && studentFilterSubmissions[1].page_size==="50" && studentFilterSubmissions.every(row=>row.term===JSON.parse(document.getElementById("management-config").textContent).term && row.exam_term===JSON.parse(document.getElementById("management-config").textContent).exam_term && !("page" in row))'),'Typing or page-size changes did not apply student filters with the header period and reset pagination.');
-  await evaluate('document.getElementById("management-student-filters").removeEventListener("submit",captureStudentFilter);document.getElementById("management-student-filters").reset()');
+  await call('Fetch.enable',{patterns:[{urlPattern:'*query_management.php*'},{urlPattern:'*/management/students.php*',resourceType:'Fetch'}]},sessionId);
+  const period = await evaluate(`(() => {
+    window.directoryInput = document.getElementById('student-search');
+    window.directoryOverview = document.getElementById('management-student-detail');
+    directoryInput.value = '';
+    directoryInput.focus();
+    const {term,exam_term} = directoryInput.form.elements;
+    return [term.value,exam_term.value];
+  })()`);
+  await call('Input.insertText',{text:'s'},sessionId);
+  await until(`new URLSearchParams(location.search).get('search') === 's' && document.querySelector('.management-pagination').textContent.includes('Page 1 of 2')`);
+  check(await evaluate(`document.activeElement === window.directoryInput && directoryInput.value === 's' &&
+    document.getElementById('management-student-detail') === window.directoryOverview && document.querySelectorAll('tbody tr').length === 25`),
+    'The first typed letter must filter the directory in place without replacing the search field or Financial overview.');
+  await call('Input.insertText',{text:'tudent'},sessionId);
+  await until(`new URLSearchParams(location.search).get('search') === 'student'`);
+  check(await evaluate(`document.activeElement === window.directoryInput && directoryInput.value === 'student' &&
+    document.querySelector('.management-pagination').textContent.includes('28 students')`), 'Typing can continue after the first result update.');
+  await evaluate(`directoryInput.form.elements.page_size.value = '50';
+    directoryInput.form.elements.page_size.dispatchEvent(new Event('change'));`);
+  await until(`document.querySelectorAll('tbody tr').length === 28 && new URLSearchParams(location.search).get('page_size') === '50'`);
+  check(studentSearches.length===3 && studentSearches.every(row=>row.term===period[0] && row.exam_term===period[1] && !('page' in row)),
+    'Live search and page-size changes must keep the selected academic and exam periods and reset pagination.');
+  await evaluate(`directoryInput.value = '-17'; directoryInput.form.requestSubmit();`);
+  await until(`new URLSearchParams(location.search).get('search') === '-17'`);
+  check(await evaluate(`document.querySelectorAll('tbody tr').length === 1 && document.querySelector('.dean-student-id').textContent.endsWith('-17') &&
+    !!document.querySelector('.management-financial-open') && !!document.querySelector('[data-exempt-open]')`),
+    'Submitting an ID search must update the count and retain the student row actions.');
+  studentSearchFailure = true;
+  await evaluate(`directoryInput.value = 'no matching directory entry'; directoryInput.form.requestSubmit();`);
+  await until(`!document.getElementById('management-student-search-error').hidden`);
+  check(await evaluate(`document.activeElement === window.directoryInput && document.querySelector('.dean-student-id').textContent.endsWith('-17')`),
+    'A failed search must preserve the focused search field and the previous results.');
+  studentSearchFailure = false;
+  await evaluate(`directoryInput.form.requestSubmit();`);
+  await until(`document.querySelector('#management-student-results .management-empty') && document.getElementById('management-student-search-error').hidden`);
+  check(await evaluate(`document.getElementById('management-student-search-status').textContent.includes('0 students')`),
+    'A successful retry must show and announce the empty directory result.');
+  await call('Fetch.enable',{patterns:[{urlPattern:'*query_management.php*'}]},sessionId);
   await resize(1440); await navigate('financial');
   check(await evaluate('document.querySelector(".management-nav [aria-current=page]").textContent.includes("Financial") && document.getElementById("management-payment-register") && document.body.textContent.includes("No receipts recorded for this period")'),
     'Financial did not render the empty receipt register.');

@@ -26,6 +26,7 @@ $auditSummary=static function(array $row):string{
 <form id="officer-permission-form" class="management-officer-form" hidden>
 <h2 class="fs-5" id="officer-selected-name">Selected student</h2><p id="officer-selected-email"></p><input type="hidden" name="student_id"><input type="hidden" name="revision">
 <fieldset><legend class="fs-6">Allowed operations</legend>
+<label><input type="checkbox" name="can_check_evaluations" value="1"><span><strong>Check faculty evaluation only</strong><small>Search the current semester’s Students directory and view faculty evaluation submission status. Selecting this clears the other operations.</small></span></label>
 <label><input type="checkbox" name="can_view" value="1"><span><strong>View records</strong><small>Read student financial overviews, receipts, and organization records.</small></span></label>
 <label><input type="checkbox" name="can_attendance" value="1"><span><strong>Scan attendance</strong><small>Record QR attendance for events opened by the faculty manager or an authorized event manager.</small></span></label>
 <label><input type="checkbox" name="can_payments" value="1"><span><strong>Collect payments</strong><small>Record payments and issue receipts for other students. Cannot collect for their own account.</small></span></label>
