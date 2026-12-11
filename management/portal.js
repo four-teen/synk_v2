@@ -1,10 +1,15 @@
 'use strict';
 (() => {
   // Image failures must keep the reserved avatar size and avoid retry loops.
-  document.querySelectorAll('.management-student-avatar').forEach(avatar=>{
-    const fallback=()=>{if(avatar.getAttribute('src')!==avatar.dataset.fallback)avatar.src=avatar.dataset.fallback;};
-    avatar.addEventListener('error',fallback);
-    if(avatar.complete && !avatar.naturalWidth)fallback();
+  const studentAvatars = '.management-student-avatar[data-fallback]';
+  function fallbackAvatar(avatar) {
+    if (avatar.getAttribute('src') !== avatar.dataset.fallback) avatar.src = avatar.dataset.fallback;
+  }
+  document.addEventListener('error', event => {
+    if (event.target.matches?.(studentAvatars)) fallbackAvatar(event.target);
+  }, true);
+  document.querySelectorAll(studentAvatars).forEach(avatar => {
+    if (avatar.complete && !avatar.naturalWidth) fallbackAvatar(avatar);
   });
   const menuElement=document.getElementById('layout-menu');
   const backdrop=document.getElementById('management-menu-backdrop');

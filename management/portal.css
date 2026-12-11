@@ -194,6 +194,10 @@
 #management-catalog[data-kind="flag_raising"] .management-record-title { min-width: 0; }
 #management-catalog[data-kind="flag_raising"] .management-catalog-table th { white-space: normal; }
 .management-table .badge { display: inline-flex; }
+.management-evaluation-table { min-width: 0; table-layout: fixed; }
+.management-evaluation-table :is(th,.dean-student-id,.dean-student-full-name) { white-space: normal; overflow-wrap: anywhere; }
+.management-evaluation-table .management-record-title { min-width: 0; max-width: none; }
+.management-evaluation-table .management-student-evaluation { width: 42%; }
 .management-student-table { min-width: 0; width: 100%; table-layout: fixed; }
 .management-student-table :is(th,td) { padding: .75rem; }
 .management-student-table th { vertical-align: middle; }
@@ -617,6 +621,7 @@
   .management-main { scroll-margin-bottom: 90px; }
   .management-mobile-brand { display: flex; flex: 0 0 32px; align-items: center; margin-right: .75rem; min-height: 44px; }
   .management-mobile-nav { position: fixed; z-index: 1030; bottom: 0; left: 0; right: 0; display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); background: #fff; border-top: 1px solid var(--management-menu-border); box-shadow: 0 -3px 16px #4359710a; padding: .35rem max(.35rem,env(safe-area-inset-right,0px)) calc(.35rem + env(safe-area-inset-bottom,0px)) max(.35rem,env(safe-area-inset-left,0px)); }
+  .management-evaluation-nav { grid-template-columns: minmax(0,1fr); }
   .management-mobile-nav > a, .management-mobile-nav > button { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .25rem; min-width: 0; min-height: 56px; padding: .4rem .1rem; margin: 0 .1rem; border: 0; border-radius: .65rem; background: transparent; color: var(--management-menu-muted); font-size: .7rem; line-height: 1.25; font-weight: 500; touch-action: manipulation; }
   .management-mobile-nav .bx { font-size: 1.4rem; }
   .management-mobile-nav [aria-current="page"], .management-mobile-nav .is-current, .management-mobile-nav [aria-expanded="true"] { color: var(--management-menu-label); background: var(--management-menu-active); font-weight: 600; }

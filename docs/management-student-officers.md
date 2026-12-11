@@ -24,6 +24,12 @@ faculty record. The account keeps its Administrator-assigned organization.
 4. The student signs in with their school Google account at
    `/management/login.php`. Their ordinary `/student/login.php` remains separate.
 
+**Check faculty evaluation only** is an exclusive permission. It opens Students
+directly after sign-in and allows lookup by name or student ID for the assigned
+college and current academic semester. The directory shows each student's name,
+ID and faculty evaluation submission status. The server limits the account to
+this directory, including when the officer opens a URL directly.
+
 **Manage exemptions** is a separate operation for maintaining reusable lists and
 granting or revoking event and contribution exemptions for other students. It is
 disabled for existing officers until explicitly enabled. An officer cannot grant
@@ -33,7 +39,7 @@ The page lists the faculty manager's own student officers. **Edit permissions /
 Renew** changes permissions or extends access. **Revoke access** stops Management
 access on the next request, including an already signed-in session.
 
-Each management permission works independently, including without **View records**.
+The other Management operations can be combined without **View records**.
 Students receive controls only for the catalogs their supervisor enables.
 Officers cannot grant access, change Management periods, or record payments
 against their own account. Page controls and server-side mutations enforce these
@@ -55,6 +61,9 @@ Run `backend/sql/management_officers.sql` once in the live database after pullin
 the code, or use `php backend/tools/prepare_management_officers.php` from a server
 terminal. The combined `management_live_install.sql` includes the same additive
 tables. No existing users are automatically granted officer permissions.
+For an existing Student Officers installation, the smaller
+`backend/sql/management_officer_evaluation_permission.sql` migration adds the
+evaluation-check permission with a default of off.
 The setup is safe to rerun: it adds missing operation columns to existing officer
 storage with every new permission disabled, retaining existing assignments and
 permissions. Enable the new operations explicitly on each student's assignment.

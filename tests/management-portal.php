@@ -31,6 +31,40 @@ try {
     $check(strpos($r['response'],'officers.php?')===false&&strpos($r['response'],'id="management-current-period-settings" hidden')!==false,'Officer navigation exposes delegation or period administration.');
     $r=$request('officers_viewer');$check($r['status']===200&&strpos($r['response'],'Scan attendance')===false,'Viewer received attendance collection controls.');
     $r=$request('officers_payments');$check($r['status']===200&&strpos($r['response'],'Financial overview')!==false,'Treasurer cannot access financial overviews.');
+    $r=$request('officers_evaluation_home');
+    $check($r['status']===302 && $r['location']==='students.php','An evaluation checker did not land on Students.');
+    $r=$request('officers_evaluation_students');$html=$r['response'];
+    $check($r['status']===200 && strpos($html,'id="student-search"')!==false
+        && in_array(['SUBMITTED','Submitted'],$evaluationStatuses($html),true)
+        && in_array(['PENDING','Not submitted'],$evaluationStatuses($html),true)
+        && strpos($html,$r['tag'].'Foreign')===false,'The checker cannot find both submission statuses within the assigned college.');
+    foreach(['management-student-detail','data-student-balance','data-exempt-open','dean-student-contact',
+        'management-student-avatar','Private QA evaluation comment','management-term-settings','management-more-toggle',
+        'href="financial.php','href="exemptions.php','href="index.php'] as $restricted) {
+        $check(strpos($html,$restricted)===false,'The evaluation-only page exposed '.$restricted.'.');
+    }
+    $r=$request('officers_evaluation_search',['search'=>'-17','page_size'=>'50']);$html=$r['response'];
+    $check($r['status']===200 && $evaluationStatuses($html)===[['PENDING','Not submitted']]
+        && strpos($html,$r['tag'].'-17')!==false && substr_count($html,'<td role="cell"')===2
+        && strpos($html,'id="management-student-results"')!==false && strpos($html,'<!DOCTYPE')===false,
+        'The restricted search fragment showed incorrect rows or exposed other student information.');
+    $r=$request('officers_evaluation_history');
+    $check($r['status']===200 && strpos($r['response'],'name="term" value="'.$r['term']['key'].'"')!==false
+        && in_array(['SUBMITTED','Submitted'],$evaluationStatuses($r['response']),true),
+        'A URL filter moved the evaluation checker outside the current semester.');
+    foreach (['financial','receipt','corrections','permits','events','attendance','reports','contributions','violations','exemptions','officers'] as $resource) {
+        $r=$request('officers_evaluation_denied',['qa_resource'=>$resource]);
+        $check($r['status']===403,'Expected the '.$resource.' page to deny the evaluation checker, received HTTP '.$r['status'].'.');
+    }
+    foreach (['student_detail','collection_students','collection_student_payments','payment_preview','payment_post',
+        'exemption_data','exemption_search','officer_save','attendance_scan','attendance_past_preview','save_management_term','student_violation_apply'] as $action) {
+        $r=$request('officers_evaluation_api',['qa_action'=>$action]);
+        $check($r['status']===403 && $r['response']['status']==='error','Expected '.$action.' to deny the evaluation checker, received HTTP '.$r['status'].'.');
+    }
+    foreach (['events','contributions','violations'] as $kind) {
+        $r=$request('officers_evaluation_api',['qa_action'=>'get','qa_kind'=>$kind]);
+        $check($r['status']===403 && $r['response']['status']==='error','An evaluation checker read the '.$kind.' catalog.');
+    }
     $r = $request('payment_corrections_dashboard');
     $check($r['status'] === 200 && strpos($r['response'],'id="management-dashboard-payment-corrections"') !== false
         && substr_count($r['response'],'href="payment-corrections.php?term='.rawurlencode($r['term']['key']).'&amp;exam_term=FINAL"') === 3,

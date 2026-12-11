@@ -14,7 +14,24 @@ async function main(){
  ws.addEventListener('message',event=>{const m=JSON.parse(event.data);if(m.id&&pending.has(m.id)){const p=pending.get(m.id);pending.delete(m.id);clearTimeout(p.t);m.error?p.reject(Error(m.error.message)):p.resolve(m.result);}
   if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails.exception?.description||m.params.exceptionDetails.text);
   if(m.method==='Page.javascriptDialogOpening')call('Page.handleJavaScriptDialog',{accept:true},m.sessionId).catch(e=>errors.push(e.message));
-  if(m.method==='Fetch.requestPaused'){const data=Object.fromEntries(new URLSearchParams(m.params.request.postData||''));requests.push(data);let status=200,payload={status:'ok',message:'Student officer access saved.'};
+  if(m.method==='Fetch.requestPaused'){
+   const requestUrl=new URL(m.params.request.url);
+   if(requestUrl.pathname.endsWith('/management/students.php')){
+    (async()=>{
+     const {headers}=m.params.request;
+     const fragmentHeader=Object.entries(headers).find(([name])=>name.toLowerCase()==='x-management-student-results')?.[1];
+     if(fragmentHeader!=='1')throw Error('The officer directory did not request the search fragment.');
+     const query=new URLSearchParams(requestUrl.searchParams);
+     query.set('qa',token);query.set('scenario','officers_evaluation_search');
+     const response=await fetch(`http://localhost/synk/tmp/${path.basename(route)}?${query}`);
+     const data=await response.json();
+     if(data.fixture_error)throw Error(data.fixture_error);
+     await call('Fetch.fulfillRequest',{requestId:m.params.requestId,responseCode:data.status,
+      responseHeaders:[{name:'Content-Type',value:'text/html; charset=utf-8'}],body:Buffer.from(data.response).toString('base64')},m.sessionId);
+    })().catch(error=>errors.push(error.message));
+    return;
+   }
+   const data=Object.fromEntries(new URLSearchParams(m.params.request.postData||''));requests.push(data);let status=200,payload={status:'ok',message:'Student officer access saved.'};
    if(data.action==='officer_search')payload={status:'ok',students:[{student_id:98765,first_name:'TEST <img src=x>',last_name:'ACCOUNT',student_number:'999990000001',email_address:'ccsi@sksu.edu.ph',assigned_elsewhere:false},{student_id:98766,first_name:'Other',last_name:'Officer',student_number:'999990000002',email_address:'other@sksu.edu.ph',assigned_elsewhere:true}]};
    if(data.action==='attendance_roster')payload={status:'ok',roster:{rows:[],page:1,pages:1,total:0,revision:String(attendanceRevision)}};
    else if(data.action.startsWith('attendance_')){if(data.action==='attendance_open'||data.action==='attendance_reopen')attendanceState='OPEN';if(data.action==='attendance_close')attendanceState='CLOSED';if(data.action!=='attendance_get')attendanceRevision++;payload={status:'ok',attendance:{event_id:Number(data.event_id),title:'QA EVENT',event_date:'2026-10-28',attendance_status:attendanceState,absence_fine:'10.00',revision:String(attendanceRevision),eligible:28,present:0,absent:attendanceState==='CLOSED'?28:0,recent:[]}};}
@@ -40,8 +57,16 @@ async function main(){
  for(const width of[1440,768,390,320]){await resize(width);check(await evaluate('document.documentElement.scrollWidth<=innerWidth&&document.getElementById("officer-permission-form").scrollWidth<=document.getElementById("officer-permission-form").clientWidth+1'),'Officer form overflows '+width+'px');if(width===1440||width===390){await evaluate('document.getElementById("officer-permission-form").scrollIntoView({block:"start",behavior:"instant"})');fs.writeFileSync(path.join(root,'.tmp','management-officers-'+width+'.png'),Buffer.from((await call('Page.captureScreenshot',{format:'png'},session)).data,'base64'));}}
  await evaluate('document.getElementById("officer-permission-form").requestSubmit()');await until('!document.getElementById("officer-error").hidden');
  check(await evaluate('document.getElementById("officer-error").textContent.includes("validation failure")&&!document.querySelector("#officer-permission-form button[type=submit]").disabled&&document.querySelector("input[name=can_payments]").checked'),'Validation failure lost the chosen permissions or disabled retry.');
+ const standard=requests.at(-1);
+ check(standard?.student_id==='98765'&&standard.can_attendance==='1'&&standard.can_payments==='1'&&standard.can_view==='0'&&standard.can_manage_contributions==='1'&&standard.can_manage_events==='0'&&standard.can_manage_violations==='1'&&standard.can_check_evaluations==='0'&&standard.csrf_token.length===64,'Faculty save sends incorrect student, permission flags or CSRF token.');
+ await evaluate('document.querySelector("input[name=can_check_evaluations]").click()');
+ check(await evaluate(`[...document.querySelectorAll('input[name^="can_"]:not([name="can_check_evaluations"])')].every(input=>input.disabled&&!input.checked)`),
+  'Choosing evaluation-only access must clear and disable the other operations.');
  const before=requests.length;await evaluate('document.getElementById("officer-permission-form").requestSubmit()');await until('document.getElementById("officer-notice")&&!document.getElementById("officer-notice").hidden');
- const saved=requests.slice(before).find(r=>r.action==='officer_save');check(saved?.student_id==='98765'&&saved.can_attendance==='1'&&saved.can_payments==='1'&&saved.can_view==='0'&&saved.can_manage_contributions==='1'&&saved.can_manage_events==='0'&&saved.can_manage_violations==='1'&&saved.csrf_token.length===64,'Faculty save sends incorrect student, permission flags or CSRF token.');
+ const saved=requests.slice(before).find(r=>r.action==='officer_save');
+ check(saved?.student_id==='98765'&&saved.can_check_evaluations==='1'&&
+  Object.entries(saved).filter(([key])=>key.startsWith('can_')&&key!=='can_check_evaluations').every(([,value])=>value==='0'),
+  'The evaluation checker was submitted with other operations enabled.');
  await evaluate('document.querySelector("[data-officer-revoke]").click()');await until('document.getElementById("officer-notice")?.textContent.includes("revoked")');
  check(requests.at(-1).action==='officer_revoke'&&requests.at(-1).revision==='1','Revoke did not use the current assignment revision.');
  await call('Page.navigate',{url:`http://localhost/synk/tmp/${path.basename(route)}?qa=${token}&scenario=officers_manage_events`},session);await until('document.getElementById("management-catalog")&&document.readyState==="complete"');
@@ -51,6 +76,30 @@ async function main(){
  await evaluate('document.getElementById("attendance-confirm").click();document.getElementById("attendance-state-change").click()');await until('document.getElementById("attendance-status").textContent==="Closed"');
  await evaluate('document.getElementById("attendance-confirm").click();document.getElementById("attendance-state-change").click()');await until('document.getElementById("attendance-status").textContent==="Open"');
  check(requests.some(r=>r.action==='attendance_open')&&requests.some(r=>r.action==='attendance_close'&&r.confirm==='1')&&requests.some(r=>r.action==='attendance_reopen'&&r.confirm==='1'),'Event manager lifecycle controls did not send their permitted operations.');
+ await call('Fetch.enable',{patterns:[{urlPattern:'*query_management.php*'},{urlPattern:'*/management/students.php*',resourceType:'Fetch'}]},session);
+ await call('Page.navigate',{url:`http://localhost/synk/tmp/${path.basename(route)}?qa=${token}&scenario=officers_evaluation_students`},session);
+ await until('document.querySelector(".management-evaluation-table")&&document.readyState==="complete"');
+ check(await evaluate(`(() => {
+  const links=[...document.querySelectorAll('.management-nav a,#management-mobile-nav a')];
+  const table=document.querySelector('.management-evaluation-table');
+  return links.length===2 && links.every(a=>a.getAttribute('href').startsWith('students.php?')) &&
+   table.querySelectorAll('thead th').length===2 && table.querySelector('[data-evaluation-status="SUBMITTED"]') &&
+   table.querySelector('[data-evaluation-status="PENDING"]') &&
+   !document.querySelector('#management-more-toggle,#management-term-settings,.management-financial-open,[data-exempt-open]');
+ })()`),'The checker must see only Students with identity and submission status on desktop and mobile.');
+ for(const width of[1440,390,320]){
+  await resize(width);
+  check(await evaluate(`document.documentElement.scrollWidth<=innerWidth && (()=>{
+   const region=document.querySelector('.management-evaluation-table').parentElement;
+   return region.scrollWidth<=region.clientWidth+1;
+  })()`),'The evaluation-only directory overflows '+width+'px.');
+ }
+ await evaluate(`window.checkerSearch=document.getElementById('student-search');checkerSearch.value='';checkerSearch.focus()`);
+ await call('Input.insertText',{text:'-17'},session);
+ await until(`new URLSearchParams(location.search).get('search')==='-17'`);
+ check(await evaluate(`document.activeElement===window.checkerSearch && document.querySelectorAll('.management-evaluation-table tbody tr').length===1 &&
+  document.querySelector('.dean-student-id').textContent.endsWith('-17') && document.querySelector('[data-evaluation-status]').textContent==='Not submitted'`),
+  'The limited directory could not search by ID in place or report an unsubmitted evaluation.');
  check(errors.length===0,'Browser errors: '+errors.join('; '));console.log(`Management Student Officers UI: ${checks} browser checks passed.`);
 }
 main().catch(e=>{console.error(e.stack);process.exitCode=1;}).finally(async()=>{if(call)try{await call('Browser.close');}catch{}if(ws)ws.close();if(browser&&browser.exitCode===null){browser.kill();await new Promise(r=>browser.once('exit',r));}if(fs.existsSync(route))fs.unlinkSync(route);const resolved=path.resolve(profile);if(resolved.startsWith(path.resolve(root,'.tmp')+path.sep)&&/^officers-browser-[a-f0-9]{16}$/.test(path.basename(resolved))&&fs.existsSync(resolved))fs.rmSync(resolved,{recursive:true,force:true,maxRetries:5,retryDelay:200});});

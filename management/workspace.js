@@ -181,12 +181,77 @@
       }
     });
   }
-  const automaticFilters = config.page === 'students' ? $('management-student-filters') : $('management-catalog-filters');
-  if (['contributions','events','flag_raising','students'].includes(config.page) && automaticFilters) {
+  const studentFilters = $('management-student-filters');
+  if (studentFilters) {
+    const search = studentFilters.elements.search;
+    const summary = $('management-student-summary');
+    const results = $('management-student-results');
+    const searchStatus = $('management-student-search-status');
+    const searchError = $('management-student-search-error');
+    let searchTimer, searchRequest;
+
+    function cancelSearch() {
+      clearTimeout(searchTimer);
+      searchRequest?.abort();
+    }
+
+    async function loadStudents() {
+      cancelSearch();
+      const controller = new AbortController();
+      searchRequest = controller;
+      const url = new URL(studentFilters.action);
+      const params = new URLSearchParams(new FormData(studentFilters));
+      params.set('search', search.value.trim());
+      url.search = params.toString();
+
+      results.setAttribute('aria-busy', 'true');
+      notice(searchError, '');
+      try {
+        const response = await fetch(url, {signal:controller.signal, credentials:'same-origin', cache:'no-store',
+          headers:{'X-Management-Student-Results':'1'}});
+        if (!response.ok || response.redirected) throw Error('Student results are unavailable.');
+        const fragment = document.createElement('template');
+        fragment.innerHTML = await response.text();
+        if (controller.signal.aborted) return;
+        const nextSummary = fragment.content.getElementById('management-student-summary');
+        const nextResults = fragment.content.getElementById(results.id);
+        const nextCount = nextResults?.querySelector('.management-pagination > span');
+        if (!nextCount) throw Error('Student results are unavailable.');
+        if (Boolean(summary) !== Boolean(nextSummary)) {
+          notice(searchError, 'Your Management access changed. Reload this page.');
+          return;
+        }
+
+        if (summary) summary.replaceChildren(...nextSummary.childNodes);
+        results.replaceChildren(...nextResults.childNodes);
+        searchStatus.textContent = nextCount.textContent;
+        history.replaceState(history.state, '', url);
+      } catch (_) {
+        if (!controller.signal.aborted) notice(searchError, 'Could not update the student results. Press Enter to try again.');
+      } finally {
+        if (searchRequest === controller) {
+          searchRequest = null;
+          results.removeAttribute('aria-busy');
+        }
+      }
+    }
+
+    function queueStudentSearch(event) {
+      cancelSearch();
+      if (!event.isComposing) searchTimer = setTimeout(loadStudents, 400);
+    }
+    search.addEventListener('compositionstart', cancelSearch);
+    search.addEventListener('compositionend', queueStudentSearch);
+    search.addEventListener('input', queueStudentSearch);
+    studentFilters.elements.page_size.addEventListener('change', loadStudents);
+    studentFilters.addEventListener('submit', event => { event.preventDefault(); loadStudents(); });
+  }
+  const automaticFilters = $('management-catalog-filters');
+  if (['contributions','events','flag_raising'].includes(config.page) && automaticFilters) {
     let searchTimer;
     const applyFilters = () => { clearTimeout(searchTimer); automaticFilters.requestSubmit(); };
     automaticFilters.querySelectorAll('select').forEach(select => select.addEventListener('change',applyFilters));
-    const search = $(config.page === 'students' ? 'student-search' : 'catalog-search');
+    const search = $('catalog-search');
     const queueSearch = event => {
       clearTimeout(searchTimer);
       if (!event.isComposing) searchTimer = setTimeout(applyFilters,400);
@@ -317,9 +382,9 @@
       finally { lockDelete(false); }
     });
   }
-  const studentForm = $('management-student-filters');
-  if (studentForm) {
-    const modalElement = $('management-student-detail'), modal = bootstrap.Modal.getOrCreateInstance(modalElement);
+  const studentFinancialModal = $('management-student-detail');
+  if (studentFinancialModal) {
+    const modalElement = studentFinancialModal, modal = bootstrap.Modal.getOrCreateInstance(modalElement);
     const content = $('management-student-detail-content');
     const reminderElement = $('management-evaluation-reminder');
     const reminder = bootstrap.Modal.getOrCreateInstance(reminderElement);

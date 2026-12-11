@@ -5,6 +5,8 @@ mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 $root = dirname(__DIR__, 2);
 $reportInput=array_intersect_key($_GET,array_flip(['report_type','generate','institution','prepared_by','checked_by','approved_by','qa_event']));
 $registerInput=array_intersect_key($_GET,array_flip(['search','date_from','date_to','page','exam_term','qa_cashier']));
+$studentSearchInput=array_intersect_key($_GET,array_flip(['term','exam_term','search','page','page_size']));
+$evaluationOfficerInput=array_intersect_key($_GET,array_flip(['qa_resource','qa_action','qa_kind']));
 require_once $root . '/backend/db.php';
 require_once $root . '/backend/management_portal_helper.php';
 require_once $root . '/backend/auth_google.php';
@@ -190,6 +192,10 @@ if (strpos($scenario,'account_')===0) {
         }
     }
     if($scenario==='students_page')$_GET['page']=2;
+    if ($scenario==='students_search') {
+        $_GET = array_replace($_GET, $studentSearchInput);
+        $_GET['search'] = trim($tag.' '.($studentSearchInput['search'] ?? ''));
+    }
     if($scenario==='students_foreign')$_GET['program_id']=$foreignProgram['program_id'];
     if($scenario==='students_array')$_GET['search']=['invalid'];
     if($scenario==='students_empty')$_GET['search']='unknown-student-'.$tag;
@@ -336,6 +342,7 @@ if (strpos($scenario,'payment_corrections_') === 0) {
 }
 if(strpos($scenario,'officers_')===0){
     require_once $root.'/backend/management_officers_helper.php';
+    $evaluationOfficerMode = strpos($scenario,'officers_evaluation_')===0 ? substr($scenario,strlen('officers_evaluation_')) : '';
     $faculty=$clone('tbl_faculty',[],['first_name'=>'QA Faculty','last_name'=>$tag,'status'=>'active']);
     $clone('tbl_useraccount_faculty_links',[],['user_id'=>$userId,'faculty_id'=>$faculty]);
     $sid=$students[0];$studentEmail=strtolower($tag).'student@sksu.edu.ph';
@@ -346,6 +353,7 @@ if(strpos($scenario,'officers_')===0){
     if(in_array($scenario,['officers_payments','officers_payment_corrections_hidden','officers_payment_corrections_denied',
         'officers_payment_corrections_post_denied'],true))$flags=['can_view'=>'0','can_attendance'=>'0','can_payments'=>'1'];
     if(strpos($scenario,'officers_manage_')===0){$managedKind=substr($scenario,16);$flags=['can_view'=>'0','can_attendance'=>'0','can_payments'=>'0','can_manage_'.$managedKind=>'1'];}
+    if ($evaluationOfficerMode !== '') $flags=['can_check_evaluations'=>'1'];
     if(($managedKind ?? '')==='events')$clone('tbl_management_events',[],['college_id'=>$scope['college_id'],'organization_id'=>$organizationId,'ay_id'=>$term['ay_id'],'semester'=>$term['semester'],'exam_term'=>$term['exam_term'],'title'=>$tag.' EVENT','event_date'=>date('Y-m-d'),'status'=>'ACTIVE','absence_fine'=>'10.00']);
     synk_management_officer_write($conn,$scope,'officer_save',$flags+['student_id'=>(string)$sid,'expires_on'=>date('Y-m-d',strtotime('+30 days')),'current_term'=>$term['key'],'current_exam_term'=>$term['exam_term'],'current_period_version'=>$term['period_version']]);
     $handler='management/officers.php';
@@ -384,6 +392,42 @@ if(strpos($scenario,'officers_')===0){
             $_POST=['action'=>'delete','csrf_token'=>'correction-qa','selection'=>'[1]','reason'=>'Officer test'];
         }
         if(isset($managedKind))$handler='management/'.$managedKind.'.php';
+        if (in_array($evaluationOfficerMode,['students','search','history'],true)) {
+            $handler='management/students.php';
+            $evaluationStudents = [$students[0],$students[17]];
+            synk_management_execute($conn,'UPDATE tbl_student_management_enrolled_subjects SET faculty_id=? WHERE college_id=? AND student_id IN (?,?)',
+                'iiii',array_merge([$faculty,$scope['college_id']],$evaluationStudents));
+            foreach ($evaluationStudents as $index=>$id) {
+                $clone('tbl_student_faculty_evaluations',[],['student_id'=>$id,'faculty_id'=>$faculty,'college_id'=>$scope['college_id'],
+                    'ay_id'=>$term['ay_id'],'semester'=>$term['semester'],'submission_status'=>$index===0?'submitted':'draft','question_count'=>15,
+                    'comment_text'=>'Private QA evaluation comment','evaluation_token'=>bin2hex(random_bytes(16)),
+                    'final_submitted_at'=>$index===0?date('Y-m-d H:i:s'):null]);
+            }
+            $_GET['search']=trim($tag.' '.($studentSearchInput['search'] ?? ''));
+            if (isset($studentSearchInput['page_size'])) $_GET['page_size']=$studentSearchInput['page_size'];
+            if ($evaluationOfficerMode==='search') $_SERVER['HTTP_X_MANAGEMENT_STUDENT_RESULTS']='1';
+            if ($evaluationOfficerMode==='history') {
+                $_GET['term']=$term['ay_id'].':'.($term['semester']===1?2:1);
+                $_GET['directory_term']='all';
+            }
+        } elseif ($evaluationOfficerMode==='home') {
+            $handler='management/index.php';
+        } elseif ($evaluationOfficerMode==='denied') {
+            $handler = [
+                'financial'=>'management/financial.php','receipt'=>'management/payment-receipt.php',
+                'corrections'=>'management/payment-corrections.php','permits'=>'management/student-permits.php',
+                'events'=>'management/events.php','attendance'=>'management/flag-raising.php','reports'=>'management/reports.php',
+                'contributions'=>'management/contributions.php','violations'=>'management/violations.php',
+                'exemptions'=>'management/exemptions.php','officers'=>'management/officers.php',
+            ][$evaluationOfficerInput['qa_resource'] ?? ''] ?? 'management/financial.php';
+            $_GET['payment_id']='1';
+        } elseif ($evaluationOfficerMode==='api') {
+            $handler='backend/query_management.php';
+            $_SERVER['REQUEST_METHOD']='POST';
+            $_SESSION['management_csrf_token']='evaluation-officer-qa';
+            $_POST=['action'=>$evaluationOfficerInput['qa_action'] ?? '', 'kind'=>$evaluationOfficerInput['qa_kind'] ?? '',
+                'student_id'=>(string)$students[1],'csrf_token'=>'evaluation-officer-qa','term'=>$term['key'],'exam_term'=>$term['exam_term']];
+        }
     }
 }
 if($scenario==='reports'){
