@@ -6,14 +6,13 @@ function synk_management_operation_labels(): array
 {
     return ['view'=>'View records','attendance'=>'Scan attendance','payments'=>'Collect payments',
         'manage_contributions'=>'Manage contributions','manage_events'=>'Manage events','manage_violations'=>'Manage violations',
-        'manage_exemptions'=>'Manage exemptions','check_evaluations'=>'Check faculty evaluation only',
+        'manage_exemptions'=>'Manage exemptions','check_evaluations'=>'Check faculty evaluation',
         'manage_permits'=>'Release/Return Permits'];
 }
 
 function synk_management_operation_summary(array $permissions,string $prefix=''): string
 {
     $operations = synk_management_operation_labels();
-    if ($prefix === 'can_' && !empty($permissions['can_check_evaluations'])) return $operations['check_evaluations'];
     $labels=[];
     foreach($operations as $operation=>$label)if(!empty($permissions[$prefix.$operation]))$labels[]=$label;
     return implode(', ',$labels);
@@ -21,11 +20,12 @@ function synk_management_operation_summary(array $permissions,string $prefix='')
 
 function synk_management_operation_allowed(array $permissions,string $operation): bool
 {
-    if (!empty($permissions['evaluation_only'])) return in_array($operation,['student_directory','check_evaluations'],true);
-    if ($operation === 'dashboard') return true;
     if($operation==='reports')return $permissions['view']||$permissions['payments']||$permissions['attendance']||$permissions['manage_events']||!empty($permissions['manage_exemptions']);
     if($operation==='records')return $permissions['view']||$permissions['payments']||!empty($permissions['manage_exemptions']);
-    if(in_array($operation,['student_directory','student_records','student_permits'],true))return $permissions['view']||$permissions['payments']||$permissions['manage_violations']||!empty($permissions['manage_exemptions']);
+    if(in_array($operation,['student_directory','student_records','student_permits'],true)) {
+        return $permissions['view'] || $permissions['payments'] || $permissions['manage_violations'] || !empty($permissions['manage_exemptions'])
+            || ($operation === 'student_directory' && !empty($permissions['check_evaluations']));
+    }
     if($operation==='contributions' || $operation==='violations')return $permissions['view']||$permissions['payments']||$permissions['manage_'.$operation]||($operation==='contributions' && !empty($permissions['manage_exemptions']));
     if($operation==='events' || $operation==='flag_raising')return $permissions['view']||$permissions['attendance']||$permissions['manage_events']||!empty($permissions['manage_exemptions']);
     if($operation==='exemptions')return $permissions['view']||!empty($permissions['manage_exemptions']);
@@ -89,13 +89,14 @@ function synk_management_permissions(mysqli $conn,array $scope): array
         || (int)$account['management_organization_id']!==(int)$scope['organization_id'] || (int)$account['management_college_id']!==(int)$scope['college_id'])throw new SynkManagementPermissionDenied('Your Management access changed. Sign in again.');
     $grant=synk_management_officer_record($conn,(int)$account['user_id']);
     $permissions=['is_officer'=>(bool)$grant,'setup'=>!$grant,'officers'=>!$grant && synk_management_faculty_supervisor($conn,$account),'student_id'=>(int)($grant['student_id'] ?? 0)];
-    $permissions['evaluation_only'] = !empty($grant['can_check_evaluations']);
     $permissions['payment_corrections']=$permissions['officers'];
     $permissions['delete_event_records']=!$grant && ($permissions['officers'] || synk_useraccount_has_active_role($conn,$account,'admin'));
-    foreach(synk_management_operation_labels() as $operation=>$label) {
-        $permissions[$operation] = $operation === 'check_evaluations' ? $permissions['evaluation_only']
-            : !$grant || (!$permissions['evaluation_only'] && !empty($grant['can_'.$operation]));
+    $operations = synk_management_operation_labels();
+    foreach (array_keys($operations) as $operation) {
+        $permissions[$operation] = !empty($grant['can_'.$operation]) || (!$grant && $operation !== 'check_evaluations');
     }
+    unset($operations['check_evaluations']);
+    $permissions['dashboard'] = in_array(true, array_intersect_key($permissions,$operations), true);
     return $permissions;
 }
 

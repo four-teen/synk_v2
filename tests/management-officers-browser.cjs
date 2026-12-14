@@ -48,7 +48,7 @@ async function main(){
  check(await evaluate('document.querySelector(".management-nav [aria-current=page]").textContent.includes("Student Officers")&&document.querySelectorAll("[data-officer-edit]").length===1'),'Faculty navigation or existing assignments are missing.');
  check(await evaluate('(()=>{const cards=[...document.querySelectorAll(".management-officer-list article")];const peer=cards.find(card=>card.querySelector("h3").textContent.includes("Peer Officer"));return cards.length===2&&peer.textContent.includes("Supervised by Peer Faculty")&&!peer.querySelector("[data-officer-edit],[data-officer-revoke]")&&JSON.parse(document.getElementById("management-officer-data").textContent).length===1})()'),'The shared assignment is missing or exposes permission controls to the other supervisor.');
  await evaluate('document.querySelector("[data-officer-edit]").click()');
- check(await evaluate('!document.getElementById("officer-permission-form").hidden&&document.querySelector("input[name=can_view]").checked&&!document.querySelector("input[name=can_attendance]").checked&&document.querySelector("input[name=revision]").value==="1"&&document.querySelector("input[name=can_manage_events]").checked&&!document.querySelector("input[name=can_manage_contributions]").checked&&!document.querySelector("input[name=can_manage_violations]").checked'),'Edit does not load saved permission flags and revision.');
+ check(await evaluate('!document.getElementById("officer-permission-form").hidden&&document.querySelector("input[name=can_view]").checked&&document.querySelector("input[name=can_check_evaluations]").checked&&!document.querySelector("input[name=can_attendance]").checked&&document.querySelector("input[name=revision]").value==="1"&&document.querySelector("input[name=can_manage_events]").checked&&!document.querySelector("input[name=can_manage_contributions]").checked&&!document.querySelector("input[name=can_manage_violations]").checked'),'Edit does not load the combined permission flags and revision.');
  await evaluate('document.getElementById("officer-cancel").click();document.getElementById("officer-search").value="ccsi";document.getElementById("officer-search-form").requestSubmit()');await until('document.querySelectorAll(".management-officer-result").length===2');
  check(await evaluate('!document.querySelector("#officer-search-results img")&&document.querySelectorAll(".management-officer-result button")[1].disabled'),'Unsafe search content was rendered or another manager\'s student can be selected.');
  await evaluate('document.querySelector(".management-officer-result button").click()');
@@ -59,14 +59,21 @@ async function main(){
  check(await evaluate('document.getElementById("officer-error").textContent.includes("validation failure")&&!document.querySelector("#officer-permission-form button[type=submit]").disabled&&document.querySelector("input[name=can_payments]").checked'),'Validation failure lost the chosen permissions or disabled retry.');
  const standard=requests.at(-1);
  check(standard?.student_id==='98765'&&standard.can_attendance==='1'&&standard.can_payments==='1'&&standard.can_view==='0'&&standard.can_manage_contributions==='1'&&standard.can_manage_events==='0'&&standard.can_manage_violations==='1'&&standard.can_manage_permits==='1'&&standard.can_check_evaluations==='0'&&standard.csrf_token.length===64,'Faculty save sends incorrect student, permission flags or CSRF token.');
- await evaluate('document.querySelector("input[name=can_check_evaluations]").click()');
- check(await evaluate(`[...document.querySelectorAll('input[name^="can_"]:not([name="can_check_evaluations"])')].every(input=>input.disabled&&!input.checked)`),
-  'Choosing evaluation-only access must clear and disable the other operations.');
+ check(await evaluate(`(() => {
+  const inputs=[...document.querySelectorAll('#officer-permission-form input[name^="can_"]')];
+  const checkedBefore=inputs.filter(input=>input.checked);
+  const evaluation=inputs.find(input=>input.name==='can_check_evaluations');
+  evaluation.click();
+  return evaluation.checked && evaluation.labels[0].querySelector('strong').textContent==='Check faculty evaluation'
+    && checkedBefore.every(input=>input.checked) && inputs.every(input=>!input.disabled);
+ })()`),'Selecting evaluation access changed other selections or disabled the permission checkboxes.');
+ await evaluate(`[...document.querySelectorAll('#officer-permission-form input[name^="can_"]')]
+  .filter(input=>!input.checked).forEach(input=>input.click())`);
  const before=requests.length;await evaluate('document.getElementById("officer-permission-form").requestSubmit()');await until('document.getElementById("officer-notice")&&!document.getElementById("officer-notice").hidden');
  const saved=requests.slice(before).find(r=>r.action==='officer_save');
- check(saved?.student_id==='98765'&&saved.can_check_evaluations==='1'&&
-  Object.entries(saved).filter(([key])=>key.startsWith('can_')&&key!=='can_check_evaluations').every(([,value])=>value==='0'),
-  'The evaluation checker was submitted with other operations enabled.');
+ const savedPermissions=Object.entries(saved||{}).filter(([key])=>key.startsWith('can_'));
+ check(saved?.student_id==='98765'&&savedPermissions.length===9&&savedPermissions.every(([,value])=>value==='1'),
+  'Saving every checkbox did not submit the complete set of permissions.');
  await evaluate('document.querySelector("[data-officer-revoke]").click()');await until('document.getElementById("officer-notice")?.textContent.includes("revoked")');
  check(requests.at(-1).action==='officer_revoke'&&requests.at(-1).revision==='1','Revoke did not use the current assignment revision.');
  await call('Page.navigate',{url:`http://localhost/synk/tmp/${path.basename(route)}?qa=${token}&scenario=officers_manage_events`},session);await until('document.getElementById("management-catalog")&&document.readyState==="complete"');
@@ -92,7 +99,7 @@ async function main(){
   check(await evaluate(`document.documentElement.scrollWidth<=innerWidth && (()=>{
    const region=document.querySelector('.management-evaluation-table').parentElement;
    return region.scrollWidth<=region.clientWidth+1;
-  })()`),'The evaluation-only directory overflows '+width+'px.');
+  })()`),'The evaluation directory overflows '+width+'px.');
  }
  await evaluate(`window.checkerSearch=document.getElementById('student-search');checkerSearch.value='';checkerSearch.focus()`);
  await call('Input.insertText',{text:'-17'},session);
