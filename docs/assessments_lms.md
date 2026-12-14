@@ -30,12 +30,34 @@ The workspace supports private authoring, publishing, and enrolled student respo
   become available according to the saved opening date and deadline.
 - One resumable student attempt, server-enforced timers, saved responses, final
   submission locking, and professor response review.
-- All quiz/exam questions are randomized independently when a student starts.
+- Manually authored quiz/exam questions are randomized when a student starts.
+  Exams created with Generate exam keep the printed question order.
   Each attempt keeps that order in its existing LMS snapshot. Reloads, additional
   tabs, saves, submissions and professor review retain the same question IDs,
   choices, answer keys and order. Already started attempts keep their original
   order; authoring and professor previews keep the professor's saved order.
 - Close published assessments; saved work is retained and further responses stop.
+
+**Generate exam** selects unique multiple-choice questions from the chosen source
+and saves a private online exam draft worth one point per item. The overall targets
+are R 15%, U 20%, A 20%, An 25%, E 10%, and C 10%. Fractional targets are rounded
+to whole items. If a level has fewer questions than its target, the generator
+fills the extra slots from levels with questions available. The TOS shows the
+original target percentages and the actual item counts. The generator draws
+from chapters in proportion to their supply at each level. Each chapter runs
+from R through C, and the following chapter starts at the
+next question number. The same numbering and choice order go into Download Word
+and the automatically downloaded
+`-Answer-Key.txt`. The draft appears in the selected LMS grading period. Publish it
+when students should be able to take it.
+
+**Download TOS (Word)** appears in the generation results once the document is
+ready. The LMS estimates each item's Bloom level from the task stated in the
+question and uses answer choices to help resolve short calculation prompts.
+Topics use the source assessment's topic or title. The editable 8.5 × 13-inch
+landscape document shows counts, percentages, and question numbers for the six
+levels. Teaching hours are blank and can be entered in Word alongside any
+classification adjustments. [Bloom's taxonomy for computing](https://ccecc.acm.org/assessment/blooms)
 
 Each professor assessment card shows answered students in green / total students
 in red. Answered counts distinct submitted attempts from the actual enrolled

@@ -305,39 +305,68 @@ function synk_professor_evaluation_subjects(mysqli $conn,array $term): array
     return array_values(array_filter($rows,static function(array $row)use($ids):bool { return isset($ids[$row['offering_id']]); }));
 }
 
-// Faculty-only projection. Never use the Dean/Chair reviewer API in this portal.
-function synk_professor_supervisor_results(mysqli $conn,array $term): array
+// Read the professor's own submitted reports across the colleges that released them.
+function synk_professor_supervisor_reports(mysqli $conn,array $expected): array
 {
     $portal=synk_professor_evaluation_identity($conn);
+    $term=synk_professor_evaluation_current_term($conn);
+    if (!synk_evaluation_is_current($expected,$term)) {
+        throw new DomainException('The academic term has changed. Reload the page before continuing.',409);
+    }
     if (!synk_evaluation_table_exists($conn,'tbl_supervisor_evaluations')
-        || !synk_evaluation_table_exists($conn,'tbl_supervisor_evaluation_assignments')) return [];
-    $records=synk_evaluation_query($conn,"SELECT e.instrument_version,e.answers_snapshot,e.comment_text,e.total_score,e.question_count
-        FROM tbl_supervisor_evaluations e
-        JOIN tbl_supervisor_evaluation_assignments a ON a.assignment_id=e.assignment_id AND a.revision=e.assignment_revision
-        JOIN tbl_college_evaluation_settings s ON s.college_id=e.college_id AND s.ay_id=e.ay_id AND s.semester=e.semester AND s.faculty_released=1
+        || !synk_evaluation_table_exists($conn,'tbl_supervisor_evaluation_assignments')
+        || !synk_evaluation_table_exists($conn,'tbl_college_evaluation_settings')) return [];
+    $facultyId=(int)$portal['faculty_id'];
+    $records=synk_evaluation_query($conn,"SELECT a.assignment_id,a.revision,s.version AS release_version,
+            c.college_id,c.college_name,e.instrument_version,e.answers_snapshot,e.comment_text,e.total_score,e.question_count
+        FROM tbl_supervisor_evaluation_assignments a
+        JOIN tbl_supervisor_evaluations e ON e.assignment_id=a.assignment_id AND e.assignment_revision=a.revision
+            AND e.college_id=a.college_id AND e.ay_id=a.ay_id AND e.semester=a.semester AND e.faculty_id=a.faculty_id
+            AND e.submission_status='submitted'
+        JOIN tbl_college_evaluation_settings s ON s.college_id=a.college_id AND s.ay_id=a.ay_id AND s.semester=a.semester AND s.faculty_released=1
         JOIN tbl_college c ON c.college_id=s.college_id AND c.status='active'
         JOIN tbl_campus cp ON cp.campus_id=c.campus_id AND cp.status='active'
-        WHERE e.faculty_id=? AND e.college_id=? AND e.ay_id=? AND e.semester=? AND e.submission_status='submitted'",'iiii',
-        [(int)$portal['faculty_id'],(int)$term['college_id'],(int)$term['ay_id'],(int)$term['semester']]);
-    $groups=[];
+        WHERE a.faculty_id=? AND a.ay_id=? AND a.semester=?
+        ORDER BY c.college_name,c.college_id",'iii',[$facultyId,$term['ay_id'],$term['semester']]);
+    if (!$records) return [];
+
+    $reports=[];
     foreach ($records as $record) {
         $categories=[];
         foreach (json_decode($record['answers_snapshot'],true) ?: [] as $question) {
             $key=$question['category_key'];
             if (!isset($categories[$key])) $categories[$key]=['title'=>$question['category_title'],'points'=>0,'answers'=>0,'questions'=>[]];
-            $categories[$key]['points']+=(int)$question['rating']; $categories[$key]['answers']++;
-            $categories[$key]['questions'][]=['text'=>$question['text'],'order'=>(int)$question['order'],'response_count'=>1,
+            $categories[$key]['points']+=(int)$question['rating'];
+            $categories[$key]['answers']++;
+            $categories[$key]['questions'][]=['text'=>$question['text'],'order'=>(int)$question['order'],
                 'score'=>synk_sef_score((float)$question['rating'],1)];
         }
         foreach ($categories as &$category) $category['score']=synk_sef_score($category['points'],$category['answers']);
         unset($category);
-        $groups[]=['instrument_version'=>$record['instrument_version'],
+        $group=['instrument_version'=>$record['instrument_version'],
             'instrument'=>['label'=>$record['instrument_version']===synk_sef_version() ? synk_sef_instrument()['label'] : $record['instrument_version']],
-            'submitted_count'=>1,'response_count'=>1,'score'=>synk_sef_score((float)$record['total_score'],(int)$record['question_count']),
+            'score'=>synk_sef_score((float)$record['total_score'],(int)$record['question_count']),
             'categories'=>$categories,'comments'=>trim($record['comment_text'])!=='' ? [$record['comment_text']] : []];
+        $reports[]=['college_id'=>(int)$record['college_id'],'college_name'=>$record['college_name'],'groups'=>[$group]];
     }
-    if (empty(synk_evaluation_settings($conn,(int)$term['college_id'],(int)$term['ay_id'],(int)$term['semester'])['faculty_released'])) return [];
-    return $groups;
+
+    $latestPortal=synk_professor_evaluation_identity($conn);
+    if ((int)$latestPortal['faculty_id']!==$facultyId
+        || !synk_evaluation_is_current($term,synk_professor_evaluation_current_term($conn))) {
+        throw new DomainException('Evaluation access changed. Reload the page for current results.',409);
+    }
+    // Suppress any report changed by a concurrent hide or assignment revision.
+    $visible=[];
+    foreach ($records as $index=>$record) {
+        $scope=synk_evaluation_query($conn,"SELECT a.assignment_id FROM tbl_supervisor_evaluation_assignments a
+            JOIN tbl_college_evaluation_settings s ON s.college_id=a.college_id AND s.ay_id=a.ay_id AND s.semester=a.semester
+            JOIN tbl_college c ON c.college_id=a.college_id AND c.status='active'
+            JOIN tbl_campus cp ON cp.campus_id=c.campus_id AND cp.status='active'
+            WHERE a.assignment_id=? AND a.revision=? AND s.version=? AND s.faculty_released=1",'iii',
+            [(int)$record['assignment_id'],(int)$record['revision'],(int)$record['release_version']]);
+        if ($scope) $visible[]=$reports[$index];
+    }
+    return $visible;
 }
 
 function synk_professor_evaluation_results(mysqli $conn, array $term,?array $evaluationIds=null): array

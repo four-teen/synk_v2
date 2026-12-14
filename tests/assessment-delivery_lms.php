@@ -137,6 +137,32 @@ try{
     $check($data['result']===['correct_count'=>0,'mistake_count'=>0,'pending_review_count'=>1,'checked_count'=>0],'Assignments must await professor review rather than being marked as mistakes.');
     $listed=array_column(synk_student_assessment_list_lms($conn,$lms,$sid),null,'assessment_id');
     $check($listed[$assignment['assessment_id']]['result']===$data['result'],'Written assignment cards must retain the pending professor review summary.');
+    require_once __DIR__.'/../backend/assessment_exam_helper_lms.php';
+    $_SESSION['lms_assessment_csrf']=bin2hex(random_bytes(32));
+    $bank=$sample;
+    $examPrompts=['Which keyword declares a constant?','What is the purpose of a loop?','Calculate the result of 2 + 2.',
+        'Which line causes the error?','Which approach is most efficient given the memory limit?','Design a program that meets these requirements.'];
+    $bank['questions']=array_map(static function(string $prompt)use($sample):array {
+        return array_replace($sample['questions'][0],['prompt'=>$prompt]);
+    },array_reverse($examPrompts));
+    $source=synk_assessment_save_lms($lms,$context,$bank,$actor);
+    $examContext=array_replace_recursive($context,['class'=>['subject_code'=>'CS 111','descriptive_title'=>'Fundamentals of Programming']]);
+    $generated=synk_assessment_exam_request_lms($lms,$examContext,'generate_exam',
+        ['assessment_id'=>$source['assessment_id'],'grading_period'=>'midterm','item_count'=>6],$actor);
+    $generatedId=$generated['assessment_id'];
+    $denied(static function()use($conn,$lms,$sid,$generatedId){
+        synk_student_assessment_action_lms($conn,$lms,$sid,'start',['assessment_id'=>$generatedId]);
+    },404);
+    $record=synk_assessment_detail_lms($lms,$context,$generatedId);
+    $publishedGenerated=synk_assessment_publish_lms($lms,$context,$record,$actor);
+    foreach ([$sid,$secondSid] as $studentId) {
+        $taking=synk_student_assessment_action_lms($conn,$lms,$studentId,'start',['assessment_id'=>$generatedId]);
+        $items=$taking['assessment']['questions'];
+        $check(array_column($items,'prompt')===$examPrompts
+            &&array_column($items,'options')===array_column($publishedGenerated['questions'],'options')
+            &&strpos(json_encode($taking),'answer_key')===false,
+            'Published generated exams preserve printed item and option order and keep keys private.');
+    }
     $conn->query('DELETE FROM tbl_faculty_workload_sched WHERE faculty_id='.$f['faculty_id']);
     $check(synk_student_assessment_list_lms($conn,$lms,$sid)===[],'Reassigning the class removes student delivery access immediately.');
 }finally{$lms->rollback();$conn->rollback();$_SESSION=$originalSession;}

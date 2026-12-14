@@ -3,7 +3,7 @@
 if (PHP_SAPI!=='cli') { http_response_code(404); exit; }
 require_once __DIR__.'/../backend/db.php';
 $snapshot=static function()use($conn):array {
-    $data=[];foreach(['tbl_useraccount','tbl_useraccount_roles','tbl_student_management','tbl_student_management_enrolled_subjects','tbl_class_schedule','tbl_faculty_workload_sched','tbl_management_payments','tbl_management_payment_items']as$table){
+    $data=[];foreach(['tbl_useraccount','tbl_useraccount_roles','tbl_student_management','tbl_student_management_enrolled_subjects','tbl_class_schedule','tbl_faculty_workload_sched','tbl_management_payments','tbl_management_payment_items','tbl_management_student_permits']as$table){
         $data[$table]=hash('sha256',json_encode($conn->query('SELECT * FROM `'.$table.'` ORDER BY 1')->fetch_all(MYSQLI_ASSOC)));
     }return $data;
 };
@@ -57,13 +57,46 @@ try {
         $check($r['status']===403,'Expected the '.$resource.' page to deny the evaluation checker, received HTTP '.$r['status'].'.');
     }
     foreach (['student_detail','collection_students','collection_student_payments','payment_preview','payment_post',
-        'exemption_data','exemption_search','officer_save','attendance_scan','attendance_past_preview','save_management_term','student_violation_apply'] as $action) {
+        'exemption_data','exemption_search','officer_save','attendance_scan','attendance_past_preview','save_management_term',
+        'student_violation_apply','permit_release','permit_return'] as $action) {
         $r=$request('officers_evaluation_api',['qa_action'=>$action]);
         $check($r['status']===403 && $r['response']['status']==='error','Expected '.$action.' to deny the evaluation checker, received HTTP '.$r['status'].'.');
     }
     foreach (['events','contributions','violations'] as $kind) {
         $r=$request('officers_evaluation_api',['qa_action'=>'get','qa_kind'=>$kind]);
         $check($r['status']===403 && $r['response']['status']==='error','An evaluation checker read the '.$kind.' catalog.');
+    }
+    $r=$request('permits_release');
+    $check($r['status']===200 && $r['response']['permit']['state']==='released'
+        && strpos($r['response']['permit']['released'],$r['tag'])!==false && $r['response']['permit']['returned']==='',
+        'Release did not record the Management actor and timestamp.');
+    $r=$request('permits_release_retry');
+    $check($r['status']===200 && strpos($r['response']['permit']['released'],'Dec 10, 2026, 10:00 AM')===0
+        && $r['response']['permit']['released_date']==='Dec 10, 2026' && $r['response']['permit']['returned_date']==='',
+        'A repeated release replaced the original Manila timestamp.');
+    $r=$request('permits_return');
+    $check($r['status']===200 && $r['response']['permit']['state']==='returned'
+        && strpos($r['response']['permit']['released'],$r['tag'])!==false && strpos($r['response']['permit']['returned'],$r['tag'])!==false,
+        'Return after a period change failed to retain both handoff records.');
+    $r=$request('permits_register');
+    $check($r['status']===200 && strpos($r['response'],'id="management-permit-handoffs"')!==false
+        && substr_count($r['response'],'data-permit-state="released"')===1
+        && substr_count($r['response'],'data-permit-state="returned"')===1
+        && strpos($r['response'],$r['tag'].'Foreign')===false,
+        'Search lost a released student after a roster change or exposed foreign students.');
+    $r=$request('permits_final');
+    $check($r['status']===200 && substr_count($r['response'],'class="management-permit-card"')===5
+        && strpos($r['response'],'data-permit-state')===false,'Permit printing contains handoff controls.');
+    $r=$request('officers_permit_handoffs');
+    $check($r['status']===200 && strpos($r['response'],'id="management-permit-handoffs"')!==false
+        && strpos($r['response'],'data-permit-action="permit_release"')!==false
+        && strpos($r['response'],'href="student-permits.php')===false,'The dedicated permission did not provide isolated permit handoff access.');
+    $r=$request('officers_permit_handoffs_denied');
+    $check($r['status']===403,'An officer without the permit permission could open the handoff page.');
+    foreach (['permits_return_unreleased'=>409,'permits_release_foreign'=>404,'permits_release_old'=>409,
+        'permits_release_bad_csrf'=>403] as $scenario=>$status) {
+        $r=$request($scenario);
+        $check($r['status']===$status && $r['response']['status']==='error','An invalid permit action was accepted: '.$scenario);
     }
     $r = $request('payment_corrections_dashboard');
     $check($r['status'] === 200 && strpos($r['response'],'id="management-dashboard-payment-corrections"') !== false

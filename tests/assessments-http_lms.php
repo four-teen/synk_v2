@@ -13,6 +13,7 @@ $route=$root.'/tmp/assessment-http-'.bin2hex(random_bytes(10)).'_lms.php';$cooki
 $coreSnapshot=static function()use($conn):array{return $conn->query('CHECKSUM TABLE tbl_useraccount,tbl_useraccount_roles,tbl_useraccount_faculty_links,tbl_faculty,tbl_class_schedule,tbl_faculty_workload_sched,tbl_student_management,tbl_student_management_enrolled_subjects,tbl_academic_settings')->fetch_all(MYSQLI_ASSOC);};
 $lmsSnapshot=static function()use($lms):array{return $lms->query('CHECKSUM TABLE tbl_lms_assessments,tbl_lms_assessment_questions,tbl_lms_assessment_logs')->fetch_all(MYSQLI_ASSOC);};
 $before=$coreSnapshot();$lmsBefore=$lmsSnapshot();
+$generatedIds=[];
 $bootstrap= <<<'PHP'
 <?php
 if (!in_array($_SERVER['REMOTE_ADDR']??'', ['127.0.0.1','::1'], true) || !is_string($_GET['qa']??null) || !hash_equals(QA_TOKEN,$_GET['qa'])) { http_response_code(404); exit; }
@@ -81,15 +82,15 @@ try {
     $check($r['status']===200&&$r['data']['assessment']['grading_period']==='midterm'&&$r['data']['assessment']['opens_at']===null,'HTTP duplication preserves questions but clears draft dates.');
     $check($r['data']['assessment']['questions'][0]['prompt']===$sample['questions'][0]['prompt'],'Real database duplication preserves code formatting exactly.');
     $copyId=$r['data']['assessment']['assessment_id'];
-    $examPrompt='Identify the shortest source label '.$tag.'.';
-    $longPrompt='Which statement is most accurate '.$tag.'?';
-    $codePrompt=$examPrompt."\n\n```python\n\nlabels = ['CPU', 'RAM']\n   \nif labels:\n    print(labels[1])\n\n```\n\nWhat label is printed?";
+    $examPrompt='The program should display the first label '.$tag.'.';
+    $longPrompt='Which statement best explains decomposition '.$tag.'?';
+    $codePrompt=$examPrompt."\n\n```python\n\nlabels = ['CPU', 'RAM']\n   \nif labels:\n    print(labels[1])\n\n```\n\nWhich line causes the unexpected label?";
     $shortExamItem=['question_type'=>'multiple_choice','prompt'=>$codePrompt,'points'=>1,
-        'options'=>['CPU','RAM','Cache','Disk'],'answer_key'=>1];
+        'options'=>['Line 1','Line 3','Line 2','None'],'answer_key'=>1];
     $longExamItem=['question_type'=>'multiple_choice','prompt'=>$longPrompt,'points'=>1,
         'options'=>['The process can be understood by breaking it down into smaller and independently testable steps.',
             'The details must be discarded before any behavior can be understood.','Repeat the first step.','Ignore the problem.'],'answer_key'=>0];
-    $exam=$call('save',['grading_period'=>'midterm','assessment_type'=>'exam','title'=>$tag.' Exam',
+    $exam=$call('save',['grading_period'=>'midterm','assessment_type'=>'exam','title'=>$tag.' Exam','topic'=>'Programming',
         'questions'=>[$shortExamItem,$longExamItem,$shortExamItem,$sample['questions'][1]]]);
     $check($exam['status']===200,'Unable to prepare the exam question fixture.');
     $examId=$exam['data']['assessment']['assessment_id'];
@@ -108,13 +109,31 @@ try {
         && $call('generate_exam',array_replace($generate,['item_count'=>3]))['status']===422
         && $call('generate_exam',$generate,['csrf_token'=>'bad'])['status']===403,
         'Exam generation enforces period, available item count and authorization.');
+    $fallback=$call('generate_exam',array_replace($generate,['assessment_id'=>$copyId,'item_count'=>1]));
+    $fallbackId=(int)($fallback['headers']['x-synk-exam-assessment']??0);
+    if ($fallbackId) $generatedIds[]=$fallbackId;
+    $check($fallback['status']===200 && $fallbackId>0 && ($fallback['headers']['x-synk-exam-key']??'')==='B'
+        && synk_assessment_generation_lms($lms,$fallbackId)['levels']===['A'],
+        'The endpoint fills a missing Analyzing slot with the available Applying item and its original key.');
     $finalFromMidterm=$call('generate_exam',array_replace($generate,['grading_period'=>'final']));
+    if (isset($finalFromMidterm['headers']['x-synk-exam-assessment'])) $generatedIds[]=(int)$finalFromMidterm['headers']['x-synk-exam-assessment'];
     $check($finalFromMidterm['status']===200 && strpos($finalFromMidterm['headers']['content-disposition'],'-Final-Exam-')!==false,
         'A Midterm assessment can supply questions for a Final exam labeled Final.');
-    $beforeExam=$lmsSnapshot();
+    $generate['request_id']=bin2hex(random_bytes(16));
     $export=$call('generate_exam',$generate);
+    $generatedId=(int)($export['headers']['x-synk-exam-assessment']??0);
+    if ($generatedId) $generatedIds[]=$generatedId;
     $check($export['status']===200 && preg_match('/filename="[^"]+-Midterm-Exam-[A-F0-9]{8}\.docx"/',$export['headers']['content-disposition'])
-        && $beforeExam===$lmsSnapshot(),'The exam downloads as Word and does not write to LMS records.');
+        && $generatedId>0,'The Word download returns the ID of the online draft.');
+    $afterExam=$lmsSnapshot();
+    $retry=$call('generate_exam',$generate);
+    $check($retry['status']===200 && (int)$retry['headers']['x-synk-exam-assessment']===$generatedId
+        && $retry['headers']['x-synk-exam-key']===$export['headers']['x-synk-exam-key'] && $afterExam===$lmsSnapshot(),
+        'Retrying the same request restores the same files and online draft.');
+    $record=$call('detail',['assessment_id'=>$generatedId])['data']['assessment'];
+    $check($record['status']==='draft' && $record['grading_period']==='midterm'
+        && $record['assessment_type']==='exam' && $record['total_points']==2 && $record['topic']==='Programming',
+        'The matching online exam is saved privately in the selected LMS grading period.');
     $examPath=tempnam(sys_get_temp_dir(),'synk-exam-test-');
     try {
         file_put_contents($examPath,$export['document']);
@@ -135,9 +154,9 @@ try {
             }
             $table=$xpath->query('//w:body/w:tbl');
             $check($table->length===1 && $xpath->query('./w:tr/w:tc',$table->item(0))->length===4
-                && strpos($table->item(0)->textContent,'CPU')!==false,
+                && strpos($table->item(0)->textContent,'Line 3')!==false,
                 'Short options print in one two-by-two table per question.');
-            $codeQuestion=$xpath->query('//w:body/w:p[.//w:t="What label is printed?"]')->item(0);
+            $codeQuestion=$xpath->query('//w:body/w:p[.//w:t="Which line causes the unexpected label?"]')->item(0);
             $check($codeQuestion instanceof DOMElement && $xpath->query('.//w:br',$codeQuestion)->length===4
                 && $xpath->query('.//w:t[.="    print(labels[1])"]',$codeQuestion)->length===1,
                 'Code prints one line at a time with its indentation and with no empty lines around the block.');
@@ -150,15 +169,59 @@ try {
                 && strpos($body,'GENERAL INSTRUCTIONS')!==false && strpos($body,'Program Chairperson')!==false
                 && strpos($body,'{{EXAM_')===false && strpos($body,'Answer key')===false,
                 'The document fills the questionnaire template and excludes duplicate items and student-visible keys.');
+            $printedNumbers=[];
             $printedKey='';
             foreach ($xpath->query('//w:body/w:p') as $paragraph) {
-                if (strpos($paragraph->textContent,$examPrompt)!==false) $printedKey.='B';
-                if (strpos($paragraph->textContent,$longPrompt)!==false) $printedKey.='A';
+                if (strpos($paragraph->textContent,$longPrompt)!==false) {
+                    $printedKey.='A';
+                    $printedNumbers[]=$xpath->evaluate('string(w:r[1]/w:t[1])',$paragraph);
+                } elseif (strpos($paragraph->textContent,$examPrompt)!==false) {
+                    $printedKey.='B';
+                    $printedNumbers[]=$xpath->evaluate('string(w:r[1]/w:t[1])',$paragraph);
+                }
             }
-            $check(strlen($printedKey)===2 && $export['headers']['x-synk-exam-key']===$printedKey,
-                'The private answer key follows the generated question order.');
+            $check($printedNumbers===['1.','2.'] && $printedKey==='AB' && $export['headers']['x-synk-exam-key']===$printedKey,
+                'Understanding precedes Analyzing in the numbered Word exam and answer key.');
+            $expected=[$longExamItem,$shortExamItem];
+            foreach (['prompt','options','answer_key'] as $field) {
+                $check(array_column($record['questions'],$field)===array_column($expected,$field),
+                    'The draft preserves the Word exam question order and '.$field.'.');
+            }
         } finally { $document->close(); }
     } finally { unlink($examPath); }
+    $tosPayload=['assessment_id'=>$generatedId];
+    $check(synk_assessment_generation_lms($lms,$generatedId)['levels']===['U','An'],
+        'The ordered Bloom levels are stored for subsequent TOS downloads.');
+    $check($call('exam_tos',$tosPayload,['csrf_token'=>'bad'])['status']===403
+        && $call('exam_tos',['assessment_id'=>$examId])['status']===409,
+        'TOS files require a signed request for a generated exam.');
+    $check($call('exam_tos',$tosPayload+['levels'=>[0,1]])['status']===400,
+        'TOS export determines its cognitive levels from the saved questions.');
+    $tos=$call('exam_tos',$tosPayload);
+    $check($tos['status']===200 && $tos['headers']['content-disposition']===str_replace('.docx','-TOS.docx',$export['headers']['content-disposition']),
+        'The TOS Word filename identifies the corresponding exam.');
+    $tosPath=tempnam(sys_get_temp_dir(),'synk-tos-test-');
+    try {
+        file_put_contents($tosPath,$tos['document']);
+        $document=new ZipArchive();
+        $check($document->open($tosPath)===true,'The TOS downloads as a valid Word package.');
+        try {
+            $word=new DOMDocument();
+            $word->loadXML($document->getFromName('word/document.xml'),LIBXML_NONET);
+            $xpath=new DOMXPath($word);$xpath->registerNamespace('w','http://schemas.openxmlformats.org/wordprocessingml/2006/main');
+            $check($xpath->query('//w:pgSz[@w:w="18720"][@w:h="12240"][@w:orient="landscape"]')->length===1,
+                'The TOS uses landscape 8.5-by-13-inch paper.');
+            $percentages=[];
+            foreach ($xpath->query('//w:body/w:tbl[1]/w:tr[5]/w:tc[position()>=3 and position()<=8]') as $cell) {
+                $percentages[]=trim($cell->textContent);
+            }
+            $check($percentages===['15%','20%','20%','25%','10%','10%'],'The TOS header keeps the original percentages.');
+            $cells=[];
+            foreach ($xpath->query('//w:body/w:tbl[1]/w:tr[6]/w:tc') as $cell) $cells[]=$cell->textContent;
+            $check($cells===['Programming','','0','1','0','1','0','0','2','','1','','2','',''],
+                'Consecutive TOS placements follow the printed question order and skip empty levels.');
+        } finally { $document->close(); }
+    } finally { unlink($tosPath); }
     foreach ([['csrf_token'=>'bad'],['csrf_token'=>['bad']],['context'=>array_replace($session['context'],['semester'=>$session['context']['semester']==='1'?'2':'1'])],
         ['context'=>array_diff_key($session['context'],['signature'=>true])]] as $bad) {
         $r=$call('detail',['assessment_id'=>$id],$bad);$check($r['status']===403&&empty($r['data']['assessment']),'A CSRF or signed-class failure must not reveal draft questions.');
@@ -199,6 +262,11 @@ try {
     $r=$request($apiUrl,null,true,'GET');$check($r['status']===405,'The assessment API must reject GET.');
     $r=$request($apiUrl,'{}',false);$check($r['status']===401,'An anonymous client must not read drafts or answer keys.');
 } finally {
+    foreach (array_unique($generatedIds) as $generatedId) {
+        if (synk_assessment_generation_lms($lms,$generatedId)) {
+            synk_assessment_query_lms($lms,'DELETE FROM tbl_lms_assessments WHERE assessment_id=?','i',[$generatedId]);
+        }
+    }
     // The random title tag identifies only records created by this run. Check IDs before deleting.
     $testRows=synk_assessment_query_lms($lms,'SELECT assessment_id,title FROM tbl_lms_assessments WHERE title LIKE ?','s',['%'.$tag.'%']);
     foreach($testRows as $testRow){

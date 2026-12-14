@@ -9,6 +9,7 @@
 .assessment-period-bar { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; margin-bottom:20px; }
 .assessment-period-bar .assessment-periods { margin-bottom:0; }
 #assessmentExamOpen,.assessment-exam-result-actions .btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:44px; }
+.assessment-exam-result-actions .btn[hidden] { display:none; }
 .assessment-exam-modal .modal-footer .btn { min-height:44px; }
 .assessment-exam-result { margin-top:1rem; padding-top:1rem; border-top:1px solid #e3e8f0; }
 .assessment-exam-result-actions { display:flex; flex-wrap:wrap; gap:8px; }

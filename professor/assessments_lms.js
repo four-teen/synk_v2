@@ -21,7 +21,7 @@
   const followupModal = new bootstrap.Modal($('assessmentFollowupModal'));
   const detailFields = { title:$('assessmentTitle'), instructions:$('assessmentInstructions') };
   const bulkQuestions = window.synkSetupBulkQuestions({ room:() => questionLimit - state.questions.length, detailFields, addQuestions:addBulkQuestions });
-  window.synkSetupExamGenerator({getPeriod:() => state.period, periods, api, request:assessmentRequest});
+  window.synkSetupExamGenerator({getPeriod:() => state.period, periods, api, request:assessmentRequest, refresh});
   const compactCards = window.matchMedia('(max-width:767.98px)');
   let cardMenu = null, cardActionOrigin = null;
   const stamp = value => value ? String(value).replace(' ', 'T').slice(0,16) : '';

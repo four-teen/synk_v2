@@ -179,11 +179,12 @@ function synk_student_assessment_action_lms(mysqli $core,mysqli $lms,int $studen
             if ($deadline===null || $timer<$deadline) $deadline=$timer;
         }
         $record['questions']=synk_assessment_questions_lms($lms,$id);
-        // Shuffle once per student attempt, then preserve the order with the original keys.
-        // Reloading, saving and reviewing must never reshuffle an existing attempt.
-        for ($i=count($record['questions'])-1;$i>0;$i--) {
-            $j=random_int(0,$i);
-            $question=$record['questions'][$i];$record['questions'][$i]=$record['questions'][$j];$record['questions'][$j]=$question;
+        // Generated exams use the printed order. Other assessments keep their per-attempt shuffle.
+        if ($record['assessment_type'] !== 'exam' || !synk_assessment_generation_lms($lms,$id)) {
+            for ($i=count($record['questions'])-1;$i>0;$i--) {
+                $j=random_int(0,$i);
+                $question=$record['questions'][$i];$record['questions'][$i]=$record['questions'][$j];$record['questions'][$j]=$question;
+            }
         }
         synk_assessment_query_lms($lms,"INSERT INTO tbl_lms_assessment_attempts (assessment_id,student_id,status,answers_json,assessment_snapshot_json,started_at,deadline_at,updated_at) VALUES (?,?,'in_progress','{}',?,?,?,?)",'iissss',[$id,$studentId,synk_assessment_snapshot_json_lms($record),$now,$deadline,$now]);
         $attempt=synk_student_attempt_lms($lms,$id,$studentId);

@@ -8,6 +8,7 @@ header('Vary: Cookie');
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET')!=='GET') { http_response_code(405); header('Allow: GET'); exit; }
 synk_professor_require_login($conn);
 $evaluationError=''; $evaluationTerm=null; $evaluationSubjects=[]; $evaluationCounts=[]; $consolidated=null; $multipleColleges=false;
+$supervisorReports=[];
 $evaluationType='student';
 $professorPortalDisplayName='Professor'; $professorPortalDisplayEmail=(string)($_SESSION['email'] ?? '');
 try {
@@ -22,6 +23,8 @@ try {
         $evaluationCounts=$consolidated['class_counts'];
         $visibleColleges=array_merge(array_column($evaluationSubjects,'evaluation_college_id'),array_column($consolidated['colleges'],'college_id'));
         $multipleColleges=count(array_unique($visibleColleges))>1;
+    } else {
+        $supervisorReports=synk_professor_supervisor_reports($conn,$evaluationTerm);
     }
 } catch (DomainException $error) { http_response_code(403); $evaluationError=$error->getMessage(); }
 catch (Throwable $error) { http_response_code(500); error_log('Professor evaluation results: '.$error->getMessage()); $evaluationError='Unable to load evaluation results. Please try again.'; }
@@ -59,7 +62,45 @@ catch (Throwable $error) { http_response_code(500); error_log('Professor evaluat
     </section>
   <?php endif; ?>
   <?php if (!$evaluationError && $evaluationType==='supervisor'): ?>
-    <div class="card workload-empty evaluation-supervisor-placeholder"><i class="bx bx-user-check" aria-hidden="true"></i><h2>Supervisor evaluation</h2><p>The supervisor evaluation view will be added later.</p></div>
+    <?php if (!$supervisorReports): ?>
+    <div class="card workload-empty evaluation-locked">
+      <i class="bx bx-lock-alt" aria-hidden="true"></i>
+      <h2>No released supervisor results yet</h2>
+      <p>Supervisor results for <?= synk_professor_evaluation_h($evaluationTerm['term_text']) ?> appear here after final submission and release by the college.</p>
+    </div>
+    <?php endif; ?>
+    <?php foreach ($supervisorReports as $collegeReport): ?>
+    <?php $reportId=$collegeReport['college_id']; $summary=$collegeReport['groups'][0]; $score=$summary['score']; ?>
+    <section class="card evaluation-consolidated" data-supervisor-college-report="<?= $reportId ?>" aria-labelledby="supervisor-report-title-<?= $reportId ?>">
+      <header class="evaluation-consolidated-heading">
+        <span class="evaluation-consolidated-icon"><i class="bx bx-user-check" aria-hidden="true"></i></span>
+        <div>
+          <span class="workload-eyebrow"><?= synk_professor_evaluation_h($collegeReport['college_name']) ?></span>
+          <h2 id="supervisor-report-title-<?= $reportId ?>">Supervisor evaluation results</h2>
+          <p><?= synk_professor_evaluation_h($evaluationTerm['term_text']) ?></p>
+        </div>
+      </header>
+      <div class="evaluation-consolidated-score">
+        <h3><?= synk_professor_evaluation_h($summary['instrument']['label']) ?></h3>
+        <?php if ($score): ?>
+        <dl>
+          <div><dt>Rating points</dt><dd><?= number_format($score['points']) ?><small> / <?= number_format($score['answers']*5) ?></small></dd></div>
+          <div><dt>Overall mean</dt><dd><?= number_format($score['mean'],2) ?><small> / 5.00</small></dd></div>
+          <div class="is-score"><dt>Normalized score</dt><dd><?= number_format($score['percentage'],2) ?><small>%</small></dd></div>
+        </dl>
+        <p class="evaluation-panel-note evaluation-formula">Normalized score = rating points ÷ maximum possible points × 100.</p>
+        <?php else: ?>
+        <p class="evaluation-panel-note">No score is available for this report.</p>
+        <?php endif; ?>
+      </div>
+      <details class="evaluation-consolidated-details">
+        <summary><span>View category scores, statements and comments</span><i class="bx bx-chevron-down" aria-hidden="true"></i></summary>
+        <div class="evaluation-consolidated-report">
+          <?php $evaluationDetail=$collegeReport; $evaluationView='supervisor'; require __DIR__.'/faculty-evaluation-panel.php'; ?>
+        </div>
+      </details>
+    </section>
+    <?php endforeach; ?>
   <?php elseif (!$evaluationError && !$consolidated['colleges']): ?>
     <div class="card workload-empty evaluation-locked"><i class="bx bx-lock-alt" aria-hidden="true"></i><h2>No released results yet</h2><p>You have no released student evaluation results for <?= synk_professor_evaluation_h($evaluationTerm['term_text']) ?>.</p></div>
   <?php elseif (!$evaluationError): ?>

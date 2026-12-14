@@ -4,6 +4,7 @@ if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 require_once __DIR__ . '/../backend/db.php';
 require_once __DIR__ . '/../backend/assessment_api_helper_lms.php';
+require_once __DIR__ . '/../backend/assessment_exam_helper_lms.php';
 require_once __DIR__ . '/fixtures/professor-workload-students-data.php';
 $checks=0;
 $check=static function(bool $ok,string $message)use(&$checks):void { if(!$ok)throw new RuntimeException($message); $checks++; };
@@ -11,13 +12,64 @@ $denied=static function(callable $action,int $code)use($check):void {
     try {$action();$check(false,'An invalid assessment request was accepted.');}
     catch(DomainException $error){$check($error->getCode()===$code,'Unexpected assessment validation status: '.$error->getMessage());}
 };
+$bloomItems=[
+    ['R','Which keyword is used to create a function?',['function','define']],
+    ['U','Which statement best explains why functions help organize a program?',['They group related steps','They disable all loops']],
+    ['A',"What will the following code print?\n```python\n# evaluate this as an experiment\nprint(2 + 2)\n```",['3','4']],
+    ['An','Which line causes the loop to run forever?',['The counter never changes','The print statement includes a comma']],
+    ['E','Which approach is most efficient given the memory limit and expected input size?',['Stream the input','Load the entire file']],
+    ['C','Design a program architecture that combines the new reporting and validation requirements.',['Use separate modules','Use a single static report']],
+    ['U','What is the purpose of the print statement?',['Display text','Sort values']],
+    ['A','Given a rate of 6 requests per second, what is the total in 5 seconds?',['11','30']],
+    ['R','What is a variable?',['A named storage location','A way to evaluate a design']],
+    ['A','Evaluate the expression 3 * (4 + 2).',['14','18']],
+];
+foreach ($bloomItems as list($level,$prompt,$options)) {
+    $question=['prompt'=>$prompt,'options'=>$options];
+    $check(synk_assessment_bloom_level_lms($question)===$level,'Expected Bloom level '.$level.' for '.$prompt);
+}
+$check(synk_assessment_exam_apportion_lms(20,SYNK_TOS_BLOOM_PERCENTAGES_LMS)===['R'=>3,'U'=>4,'A'=>4,'An'=>5,'E'=>2,'C'=>2]
+    && synk_assessment_exam_apportion_lms(50,SYNK_TOS_BLOOM_PERCENTAGES_LMS)===['R'=>7,'U'=>10,'A'=>10,'An'=>13,'E'=>5,'C'=>5],
+    'Blueprint counts match the original percentages and sum to the requested exam size.');
+$examItems=[];
+$limitedItems=[];
+$limitedAvailability=['R'=>20,'U'=>16,'A'=>20,'An'=>0,'E'=>2,'C'=>0];
+foreach (['chapter 10','Chapter 2'] as $topic) {
+    foreach (array_slice($bloomItems,0,6) as list($level,$prompt,$options)) {
+        for ($variant=1;$variant<=10;$variant++) {
+            $item=['prompt'=>$prompt.' '.$topic.' / '.$variant,'choices'=>$options,'topic'=>$topic];
+            $examItems[]=$item;
+            if ($limitedAvailability[$level] > 0) {
+                $limitedItems[]=$item;
+                $limitedAvailability[$level]--;
+            }
+        }
+    }
+}
+$orderedItems=synk_assessment_exam_select_lms(array_reverse($examItems),50);
+$orderedLevels=array_column($orderedItems,'bloom_level');
+$bloomTable=synk_assessment_tos_table_lms(array_column($orderedItems,'topic'),$orderedLevels);
+$check($bloomTable['rows'][0]===['Chapter 2','',4,5,5,7,3,3,27,'1-4','5-9','10-14','15-21','22-24','25-27']
+    && $bloomTable['rows'][1]===['chapter 10','',3,5,5,6,2,2,23,'28-30','31-35','36-40','41-46','47-48','49-50']
+    && array_slice($bloomTable['total'],2,7)===[7,10,10,13,5,5,50]
+    && $bloomTable['percentages']===['15%','20%','20%','25%','10%','10%']
+    && count(array_unique(array_column($orderedItems,'prompt')))===50,
+    'Each chapter has consecutive Bloom ranges, with numbering continuing into the next chapter.');
+$adjustedItems=synk_assessment_exam_select_lms($limitedItems,50);
+$adjustedTos=synk_assessment_tos_table_lms(array_column($adjustedItems,'topic'),array_column($adjustedItems,'bloom_level'));
+$check(array_slice($adjustedTos['total'],2,7)===[14,16,18,0,2,0,50]
+    && $adjustedTos['percentages']===$bloomTable['percentages']
+    && array_column($adjustedTos['rows'],12)===['',''] && array_column($adjustedTos['rows'],14)===['','']
+    && count(array_unique(array_column($adjustedItems,'prompt')))===50,
+    'The generator fills the requested count from available levels and reports the actual counts and placements.');
 $coreSnapshot=static function()use($conn):array{return $conn->query('CHECKSUM TABLE tbl_student_management,tbl_student_management_enrolled_subjects,tbl_faculty,tbl_useraccount,tbl_useraccount_roles,tbl_useraccount_faculty_links,tbl_class_schedule,tbl_faculty_workload_sched,tbl_academic_settings,tbl_offering_enrollee_counts,'.synk_schedule_merge_table_name())->fetch_all(MYSQLI_ASSOC);};
 $lms=synk_database_connection_lms($conn);
 $lmsSnapshot=static function()use($lms):array{return $lms->query('CHECKSUM TABLE tbl_lms_assessments,tbl_lms_assessment_questions,tbl_lms_assessment_logs')->fetch_all(MYSQLI_ASSOC);};
 $coreBefore=$coreSnapshot();$lmsBefore=$lmsSnapshot();$originalSession=$_SESSION??[];
 $sample=['grading_period'=>'midterm','assessment_type'=>'quiz','title'=>'Quiz 1: Variables 📝','instructions'=>"Read each question.\nShow your work.",
-    'topic'=>'Programming','opens_at'=>'2026-11-15T08:00','due_at'=>'2026-11-15T09:00','time_limit_minutes'=>'30','questions'=>[
-        ['question_type'=>'multiple_choice','prompt'=>'What is 2 + 2?','points'=>'2.50','options'=>['3','4','5'],'answer_key'=>1],
+    'topic'=>'Chapter 2','opens_at'=>'2026-11-15T08:00','due_at'=>'2026-11-15T09:00','time_limit_minutes'=>'30','questions'=>[
+        ['question_type'=>'multiple_choice','prompt'=>'Which statement best explains why loop counters are updated?','points'=>'2.50',
+            'options'=>['To repeat the same value','To advance the loop','To remove the loop condition'],'answer_key'=>1],
         ['question_type'=>'true_false','prompt'=>'The expression 2 > 3 is true.','points'=>1,'answer_key'=>false],
         ['question_type'=>'short_answer','prompt'=>'Name the language.','points'=>3,'answer_key'=>['PHP','php']],
         ['question_type'=>'essay','prompt'=>'Explain your solution.','points'=>5,'answer_key'=>null]
@@ -73,17 +125,18 @@ try {
         &&$copy['opens_at']===null&&$copy['due_at']===null&&$copy['questions'][0]['answer_key']===1,'Duplicate copies questions and keys into the selected period, with clear dates.');
     $lms->savepoint('exam_periods');
     try {
-        $finalPrompt='Which value can be used as a Final answer?';
-        $finalQuestion=array_replace($sample['questions'][0],['prompt'=>$finalPrompt,'answer_key'=>2]);
-        synk_assessment_save_lms($lms,$context,array_replace($sample,['grading_period'=>'final','title'=>'Final question bank',
+        $finalPrompt='Which line causes the counter to skip every second value?';
+        $finalQuestion=array_replace($sample['questions'][0],['prompt'=>$finalPrompt,
+            'options'=>['The loop declaration','The final output','The repeated increment'],'answer_key'=>2]);
+        synk_assessment_save_lms($lms,$context,array_replace($sample,['grading_period'=>'final','title'=>'Final question bank','topic'=>'Chapter 1',
             'questions'=>[$finalQuestion]]),$actor);
         $examRequest=['csrf_token'=>$_SESSION['lms_assessment_csrf'],'context'=>$params,'action'=>'exam_sources'];
         $midtermExam=synk_assessment_request_lms($conn,$examRequest+['payload'=>['grading_period'=>'midterm']]);
         $finalExam=synk_assessment_request_lms($conn,$examRequest+['payload'=>['grading_period'=>'final']]);
         $check($midtermExam['item_count']===1 && $finalExam['item_count']===2,
             'Final combines both banks and counts copied questions once.');
-        $mixedExam=synk_assessment_request_lms($conn,array_replace($examRequest,['action'=>'generate_exam',
-            'payload'=>['grading_period'=>'final','assessment_id'=>0,'item_count'=>2]]));
+        $mixedExam=synk_assessment_exam_request_lms($lms,$context,'generate_exam',
+            ['grading_period'=>'final','assessment_id'=>0,'item_count'=>2],$actor);
         $examFile=tempnam(sys_get_temp_dir(),'synk-mixed-exam-');
         try {
             file_put_contents($examFile,$mixedExam['document']);
@@ -93,9 +146,9 @@ try {
                 $body=$word->getFromName('word/document.xml');
                 $midtermPosition=strpos($body,$sample['questions'][0]['prompt']);
                 $finalPosition=strpos($body,$finalPrompt);
-                $check($midtermPosition!==false && $finalPosition!==false && strpos($body,'Final Examination')!==false
-                    && $mixedExam['answer_key']===($midtermPosition<$finalPosition ? 'BC' : 'CB'),
-                    'The generated Final exam contains both periods with the correct key in its printed order.');
+                $check($midtermPosition!==false && $finalPosition!==false && $finalPosition<$midtermPosition
+                    && strpos($body,'Final Examination')!==false && $mixedExam['answer_key']==='CB',
+                    'The generated Final exam contains both periods in chapter order with matching answer numbers.');
             } finally { $word->close(); }
         } finally { unlink($examFile); }
     } finally {

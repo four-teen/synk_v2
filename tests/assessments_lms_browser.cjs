@@ -6,6 +6,7 @@ const route = path.join(root, 'tmp', `assessment-browser-${tag}_lms.php`), profi
 const pending = new Map(), errors = [], failures = [], requests = [];
 let browser, ws, call, session, pageConfig, checks = 0, nextId = 100, conflict = false, duplicateFailure = false, followupEmpty=false, followupFailure=false;
 let bulkSaveGate = null;
+let examTosFailure = false;
 const records = [], submissionRows = [], delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 const check = (ok, message) => { if (!ok) throw Error(message); checks++; };
 const clone = value => JSON.parse(JSON.stringify(value));
@@ -186,6 +187,12 @@ async function checkQuestionPaste() {
   check(await evaluate('document.querySelectorAll("[data-question]").length===0'), 'The imported and manual question cards still use the normal editor controls.');
 }
 async function checkExamGenerator() {
+  await call('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:profile});
+  async function downloadedText(filename) {
+    const file=path.join(profile,filename);
+    for (let attempt=0; attempt<100 && !fs.existsSync(file); attempt++) await delay(50);
+    return fs.existsSync(file) ? fs.readFileSync(file,'utf8') : '';
+  }
   check(await evaluate(`(() => {
     const bar = document.querySelector('.assessment-period-bar');
     return bar.querySelector('.assessment-periods').getBoundingClientRect().right
@@ -214,12 +221,29 @@ async function checkExamGenerator() {
     && !requests.some(request=>request.action==='generate_exam'),'The item count respects the selected assessment’s limit.');
   await fill('#assessmentExamSource','0','change');
   await fill('#assessmentExamCount','3');
+  examTosFailure = true;
   await click('#assessmentExamGenerate');
   await until('!document.querySelector("#assessmentExamResult").hidden');
+  await until('document.querySelector("#assessmentExamStatus").textContent.includes("Online exam draft created")');
   check(await evaluate(`document.querySelector('#assessmentExamDownload').href.startsWith('blob:')
     && document.querySelector('#assessmentExamDownload').download==='CS-111-Final-Exam-CAFE0001.docx'
     && document.querySelector('#assessmentExamKey').value.endsWith('1. C\\n2. A\\n3. B')`),
     'The dialog offers an editable Word file and its matching key separately.');
+  check((await downloadedText('CS-111-Final-Exam-CAFE0001-Answer-Key.txt')).endsWith('1. C\r\n2. A\r\n3. B\r\n'),
+    'Generation automatically downloads a correctly named numbered plain-text key.');
+  await until('!document.querySelector("#assessmentExamTosRetry").hidden');
+  await click('#assessmentExamTosRetry');
+  await until('!document.querySelector("#assessmentExamTosDownload").hidden');
+  check(await evaluate(`document.querySelector('#assessmentExamTosDownload').href.startsWith('blob:')
+    && !document.querySelector('#assessmentExamResult select, #assessmentExamResult input')`),
+    'The TOS is ready as a direct download with no classification inputs.');
+  await click('#assessmentExamTosDownload');
+  check(await downloadedText('CS-111-Final-Exam-CAFE0001-TOS.docx')==='Word download fixture',
+    'The TOS action downloads its Word file to the browser.');
+  const tosRequests=requests.filter(request => request.action==='exam_tos');
+  check(tosRequests.length===2 && tosRequests.every(request => JSON.stringify(request.payload)==='{"assessment_id":821}')
+    && requests.filter(request => request.action==='generate_exam').length===1,
+    'The TOS is prepared automatically and retries with only the same saved exam ID.');
   for (const width of [390,320]) {
     await call('Emulation.setDeviceMetricsOverride',{width,height:844,deviceScaleFactor:1,mobile:true},session);
     check(await evaluate('document.documentElement.scrollWidth<=innerWidth && document.querySelector("#assessmentExamModal .modal-content").getBoundingClientRect().width<=innerWidth'),
@@ -384,9 +408,16 @@ function api(request) {
       : {ok:true,item_count:0,sources:[]};
   }
   if (request.action === 'generate_exam') {
-    check(payload.grading_period==='final' && payload.assessment_id===0 && payload.item_count===3,
+    check(payload.grading_period==='final' && payload.assessment_id===0 && payload.item_count===3 && /^[a-f0-9]{32}$/.test(payload.request_id),
       'The Final exam request draws from the combined pool by default.');
-    return {ok:true,filename:'CS-111-Final-Exam-CAFE0001.docx',answer_key:'CAB'};
+    return {ok:true,filename:'CS-111-Final-Exam-CAFE0001.docx',answer_key:'CAB',assessment_id:821};
+  }
+  if (request.action === 'exam_tos') {
+    if (examTosFailure) {
+      examTosFailure=false;
+      return {ok:false,status:503,message:'The Table of Specification could not be prepared.'};
+    }
+    return {ok:true,filename:'CS-111-Final-Exam-CAFE0001-TOS.docx'};
   }
   if (request.action === 'list') return { ok:true, assessments:records.filter(item=>item.status!=='archived').map(item=>({ ...clone(item), question_count:item.questions.length, student_count:28, answered_count:item.status==='draft'?0:12 })) };
   if (request.action === 'detail') return { ok:true, assessment:clone(found) };
@@ -495,10 +526,11 @@ async function main() {
       const data=isApi ? (isAttendance ? attendanceApi(apiRequest) : api(apiRequest))
         : (new URL(request.url).searchParams.get('view')==='attendance' ? attendanceHtml : html);
       if (apiRequest?.action === 'save' && bulkSaveGate) await bulkSaveGate;
-      if (apiRequest?.action === 'generate_exam' && data.ok) {
+      if (data.ok && data.filename && ['generate_exam','exam_tos'].includes(apiRequest?.action)) {
         await call('Fetch.fulfillRequest',{requestId,responseCode:200,responseHeaders:[
           {name:'Content-Type',value:examFileType},{name:'Content-Disposition',value:'attachment; filename="'+data.filename+'"'},
-          {name:'X-Synk-Exam-Key',value:data.answer_key}
+          ...(data.answer_key ? [{name:'X-Synk-Exam-Key',value:data.answer_key},
+            {name:'X-Synk-Exam-Assessment',value:String(data.assessment_id)}] : [])
         ],body:Buffer.from('Word download fixture').toString('base64')},session);
         return;
       }

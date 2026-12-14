@@ -19,6 +19,8 @@ faculty record. The account keeps its Administrator-assigned organization.
      and apply its entries to individual students from Financial overview. This
      also enables access to Students for that workflow, without granting payment
      collection or financial-report permissions.
+   - **Release/Return Permits:** search students and record permit handoffs for the
+     assigned organization. It can be granted on its own or with other standard operations.
 3. Set an expiry date and save. The date is inclusive in Philippine time. Access
    also stops when the academic semester changes; the faculty manager must renew.
 4. The student signs in with their school Google account at

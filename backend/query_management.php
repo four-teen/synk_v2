@@ -18,6 +18,10 @@ if (empty($_SESSION['management_csrf_token']) || !is_string($_POST['csrf_token']
 }
 try {
     $action = (string)($_POST['action'] ?? '');
+    if (in_array($action,['permit_release','permit_return'],true)) {
+        require_once __DIR__.'/management_permit_handoffs_helper.php';
+        synk_management_response(['status'=>'ok']+synk_management_permit_write($conn,$scope,$action,$_POST));
+    }
     if (in_array($action,['collection_students','collection_student_payments'],true)) {
         synk_management_require_permission($conn,$scope,'records');
         $period = synk_management_fetch_current_period($conn,$scope);
