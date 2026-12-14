@@ -3,6 +3,7 @@
 if(PHP_SAPI!=='cli'){http_response_code(404);exit;}
 mysqli_report(MYSQLI_REPORT_ERROR|MYSQLI_REPORT_STRICT);
 require __DIR__.'/../backend/db.php';require __DIR__.'/../backend/management_officers_helper.php';require __DIR__.'/../backend/management_payment_helper.php';require __DIR__.'/../backend/management_attendance_helper.php';require_once __DIR__.'/../backend/management_violations_helper.php';require __DIR__.'/../backend/student_login_helper.php';
+require_once __DIR__.'/../backend/management_permit_handoffs_helper.php';
 session_save_path(__DIR__.'/../temp');session_id('officerqa'.bin2hex(random_bytes(12)));session_start();
 class OfficerQAConnection extends mysqli{
  public function start():void{parent::begin_transaction();}public function discard():void{parent::rollback();}
@@ -13,6 +14,7 @@ class OfficerQAConnection extends mysqli{
 $checks=0;$check=static function(bool $ok,string $msg)use(&$checks):void{if(!$ok)throw new RuntimeException($msg);$checks++;};
 $reject=static function(callable $fn,string $msg)use($check):void{try{$fn();}catch(DomainException|SynkManagementConflict|OutOfBoundsException $error){$check(true,$msg);return;}$check(false,$msg);};
 $tables=['tbl_management_officers','tbl_management_officer_audit','tbl_useraccount','tbl_useraccount_roles','tbl_useraccount_faculty_links','tbl_faculty','tbl_student_management','tbl_student_management_enrolled_subjects','tbl_academic_settings','tbl_management_period_settings','tbl_management_organizations','tbl_management_contributions','tbl_management_events','tbl_management_event_sessions','tbl_management_violations','tbl_management_attendance_events','tbl_management_attendance_roster','tbl_management_attendance_logs','tbl_management_attendance_audit','tbl_management_student_qr_tokens','tbl_management_payments','tbl_management_payment_items','tbl_class_schedule','tbl_faculty_workload_sched'];
+$tables[]='tbl_management_student_permits';
 $snapshot=static function()use($conn,$tables):string{$rows=[];foreach($tables as$table)$rows[$table]=$conn->query('SELECT * FROM '.$table.' ORDER BY 1')->fetch_all(MYSQLI_ASSOC);return hash('sha256',json_encode($rows));};$before=$snapshot();
 $db=new OfficerQAConnection($servername,$username,$password,$dbase);$db->set_charset('utf8mb4');$db->start();
 try{
@@ -86,8 +88,27 @@ try{
   if($kind==='contributions'){$paidPayload=$payload;$paidPayload['record_id']=(string)$charge;$paidPayload['version']=$get($kind,$charge)['version'];$reject(static function()use($write,$kind,$paidPayload){$write($kind,'delete',$paidPayload);},'Officer deleted a paid charge.');}
  }
  $session($manager);$actions=array_column(synk_management_officer_audit($db,$scope),'action');foreach(['CATALOG_ADD','CATALOG_UPDATE','CATALOG_DELETE','ATTENDANCE_OPEN','ATTENDANCE_CLOSE','ATTENDANCE_REOPEN']as$op)$check(in_array($op,$actions,true),'Missing supervising faculty audit: '.$op);
+ $permitGrant=$grantInput;
+ foreach(array_keys(synk_management_operation_labels()) as $op) $permitGrant['can_'.$op]='0';
+ $permitGrant['can_manage_permits']='1';
+ $permitGrant['revision']=(string)synk_management_officers_list($db,$scope)[0]['revision'];
+ synk_management_officer_write($db,$scope,'officer_save',$permitGrant);
+ $session($officer);
+ $permitSearch=synk_management_permit_search($db,$scope,$period,['search'=>$tag.'P']);
+ $check(count($permitSearch['rows'])===1 && $permitSearch['rows'][0]['student_id']===$other
+     && !synk_management_operation_allowed(synk_management_permissions($db,$scope),'student_permits'),
+     'The permit-only grant cannot search or also granted access to printing.');
+ $permitInput=$input(['student_id'=>(string)$other]);
+ $released=synk_management_permit_write($db,$scope,'permit_release',$permitInput);
+ $returned=synk_management_permit_write($db,$scope,'permit_return',$permitInput);
+ $check($released['permit']['state']==='released' && $returned['permit']['state']==='returned',
+     'The delegated account could not release and return a permit.');
+ $session($manager);
+ $permitAudit=array_column(synk_management_officer_audit($db,$scope),'action');
+ $check(in_array('PERMIT_RELEASE',$permitAudit,true) && in_array('PERMIT_RETURN',$permitAudit,true),
+     'The permit handoffs were missing from the supervising faculty audit.');
  $grantInput['revision']=(string)synk_management_officers_list($db,$scope)[0]['revision'];synk_management_officer_write($db,$scope,'officer_save',$grantInput);
- $session($officer);foreach(['manage_contributions','manage_events','manage_violations']as$op)$reject(static function()use($db,$scope,$op){synk_management_require_permission($db,$scope,$op);},'Removed permission remained usable in a signed-in session.');$session($manager);
+ $session($officer);foreach(['manage_contributions','manage_events','manage_violations','manage_permits']as$op)$reject(static function()use($db,$scope,$op){synk_management_require_permission($db,$scope,$op);},'Removed permission remained usable in a signed-in session.');$session($manager);
  $rows=synk_management_officers_list($db,$scope);$grantInput['revision']=(string)$rows[0]['revision'];synk_management_officer_write($db,$scope,'officer_revoke',$grantInput);
  $check(!synk_management_account_has_access($db,synk_find_useraccount_by_id($db,$officer)),'Revoked account remains authorized.');$session($officer);$reject(static function()use($db,$scope){synk_management_require_permission($db,$scope,'payments');},'Existing revoked session still has access.');
  $session($manager);$grantInput['revision']=(string)((int)$grantInput['revision']+1);synk_management_officer_write($db,$scope,'officer_save',$grantInput);

@@ -19,6 +19,7 @@ $navigation = [
     'violations'=>['Violations','violations.php','bx-error-circle','Violation types and standard amounts','warning'],
     'students'=>['Students','students.php','bx-user-pin','Unique students and imported subject lists','secondary'],
     'student_permits'=>['Print Student Permit','student-permits.php','bx-id-card','Examination permits by course and section','primary'],
+    'manage_permits'=>['Release/Return Permits','permit-handoffs.php','bx-transfer','Find students and update permit status','primary'],
     'reports'=>['Reports','reports.php','bx-printer','Period collections, fines, and event attendance','info'],
     'officers'=>['Student Officers','officers.php','bx-user-check','Authorize students and choose their operations','primary'],
     'exemptions'=>['Exemptions','exemptions.php','bx-shield-quarter','Reusable lists and saved event or contribution exemptions','warning'],
@@ -54,6 +55,10 @@ try {
     if ($page === 'student_permits') {
         require_once __DIR__.'/../backend/management_student_permits_helper.php';
         $permits = synk_management_student_permits($conn,$scope,$term,$_GET);
+    }
+    if ($page === 'manage_permits') {
+        require_once __DIR__.'/../backend/management_permit_handoffs_helper.php';
+        $permitResults = synk_management_permit_search($conn,$scope,$term,$_GET);
     }
     if ($page === 'financial') {
         require_once __DIR__.'/../backend/management_payment_register_helper.php';
@@ -91,7 +96,7 @@ try {
         $violations = synk_management_violations_list($conn,$scope,$_GET);
     }
     $catalog = null; $catalogOptions = null; $activityCounts = ['contributions'=>0,'events'=>0];
-    if (!$evaluationOnly && !in_array($page,['reports','student_permits','financial','payment_corrections'],true) && synk_management_catalog_ready($conn)) {
+    if (!$evaluationOnly && !in_array($page,['reports','student_permits','manage_permits','financial','payment_corrections'],true) && synk_management_catalog_ready($conn)) {
         foreach (['contributions','events'] as $kind) {
             $periodValues = [$scope['college_id'],$scope['organization_id'],$term['ay_id'],$term['semester'],$term['exam_term']];
             $eventFilter=$kind==='events' ? ' AND NOT '.synk_management_flag_raising_sql('source_metadata') : '';
@@ -218,6 +223,8 @@ $accountName = trim((string)$_SESSION['username']) ?: 'Management';
       <?php require __DIR__ . '/students-view.php'; ?>
     <?php elseif ($page === 'student_permits'): ?>
       <?php require __DIR__.'/student-permits-view.php'; ?>
+    <?php elseif ($page === 'manage_permits'): ?>
+      <?php require __DIR__.'/permit-handoffs-view.php'; ?>
     <?php else: ?>
       <?php require __DIR__ . '/catalog-view.php'; ?>
       <?php if ($page==='flag_raising') require __DIR__.'/flag-raising-absences-view.php'; ?>
@@ -240,6 +247,7 @@ $accountName = trim((string)$_SESSION['username']) ?: 'Management';
 <?php if ($page === 'officers'): ?><script src="officers.js?v=<?= (int)filemtime(__DIR__.'/officers.js') ?>" defer></script><?php endif; ?>
 <?php if ($page === 'reports'): ?><script src="reports.js?v=<?= (int)filemtime(__DIR__.'/reports.js') ?>" defer></script><?php endif; ?>
 <?php if ($page === 'student_permits'): ?><script src="student-permits.js?v=<?= (int)filemtime(__DIR__.'/student-permits.js') ?>" defer></script><?php endif; ?>
+<?php if ($page === 'manage_permits'): ?><script src="permit-handoffs.js?v=<?= (int)filemtime(__DIR__.'/permit-handoffs.js') ?>" defer></script><?php endif; ?>
 <?php if ($page === 'payment_corrections'): ?><script src="payment-corrections.js?v=<?= (int)filemtime(__DIR__.'/payment-corrections.js') ?>" defer></script><?php endif; ?>
 <?php if (in_array($page,['events','flag_raising'],true)): ?><script src="../assets/vendor/libs/management-qr/jsQR.js" defer></script><script src="attendance.js?v=<?= (int)filemtime(__DIR__.'/attendance.js') ?>" defer></script><?php endif; ?>
 <?php if (!empty($canRecordPastAttendance)): ?><script src="past-attendance.js?v=<?= (int)filemtime(__DIR__.'/past-attendance.js') ?>" defer></script><?php endif; ?>

@@ -37,7 +37,7 @@
 .evaluation-comment::marker{color:#526781;font-weight:600;font-variant-numeric:tabular-nums}
 .evaluation-combined-note{padding:.8rem 1rem;background:#fff7ec;border-radius:8px;color:#8c652f}
 .evaluation-counts-note{font-size:.73rem;line-height:1.7;color:#6d7f94;margin:1rem .2rem 0}
-.evaluation-supervisor-placeholder,.evaluation-locked{margin-top:1.25rem}
+.evaluation-locked{margin-top:1.25rem}
 #evaluation-no-matches{margin-top:1rem}
 .evaluation-consolidated{margin-top:1.75rem;padding:1.5rem;min-width:0}
 .evaluation-consolidated-heading{display:flex;align-items:center;gap:.9rem;margin-bottom:1rem}.evaluation-consolidated-heading>div{min-width:0}

@@ -194,6 +194,10 @@
 #management-catalog[data-kind="flag_raising"] .management-record-title { min-width: 0; }
 #management-catalog[data-kind="flag_raising"] .management-catalog-table th { white-space: normal; }
 .management-table .badge { display: inline-flex; }
+#management-permit-handoffs [data-permit-action] { min-height: 44px; }
+.management-permit-dates { display: grid; grid-template-columns: max-content minmax(0,1fr); gap: .125rem .5rem; margin: 0; font-size: .875rem; }
+.management-permit-dates dt { color: var(--dean-muted); font-weight: 400; }
+.management-permit-dates dd { margin: 0; }
 .management-evaluation-table { min-width: 0; table-layout: fixed; }
 .management-evaluation-table :is(th,.dean-student-id,.dean-student-full-name) { white-space: normal; overflow-wrap: anywhere; }
 .management-evaluation-table .management-record-title { min-width: 0; max-width: none; }

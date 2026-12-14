@@ -169,61 +169,68 @@ function synk_exam_word_size_body_lms(DOMXPath $xpath, DOMElement $nameLine): vo
     }
 }
 
-function synk_assessment_exam_docx_lms(string $course, string $term, array $items): string
+function synk_assessment_word_docx_lms(string $template, callable $fill): string
 {
-    $template = __DIR__.'/templates/assessment-exam_lms.docx';
     if (!class_exists('ZipArchive') || !class_exists('DOMDocument') || !is_file($template)) {
-        throw new DomainException('The Word exam template is unavailable. Contact your administrator.',503);
+        throw new DomainException('The Word template is unavailable. Contact your administrator.',503);
     }
     $path = tempnam(sys_get_temp_dir(),'synk-exam-');
-    if ($path === false) throw new RuntimeException('Unable to prepare the exam document.');
+    if ($path === false) throw new RuntimeException('Unable to prepare the Word document.');
     $archive = new ZipArchive();
     $opened = false;
     try {
-        if (!copy($template,$path) || $archive->open($path) !== true) throw new RuntimeException('Unable to open the exam template.');
+        if (!copy($template,$path) || $archive->open($path) !== true) throw new RuntimeException('Unable to open the Word template.');
         $opened = true;
         $doc = new DOMDocument();
         $xml = $archive->getFromName('word/document.xml');
-        if ($xml === false || !$doc->loadXML($xml,LIBXML_NONET)) throw new RuntimeException('The exam template is invalid.');
+        if ($xml === false || !$doc->loadXML($xml,LIBXML_NONET)) throw new RuntimeException('The Word template is invalid.');
         $xpath = new DOMXPath($doc);
         $xpath->registerNamespace('w',SYNK_EXAM_WORD_NS_LMS);
-        $slots = [];
-        foreach (['COURSE','TERM','ITEMS'] as $name) {
-            $slots[$name] = $xpath->query('/w:document/w:body/w:p/w:r/w:t[text()="{{EXAM_'.$name.'}}"]')->item(0);
-            if (!$slots[$name]) throw new RuntimeException('The exam template is missing a content slot.');
-        }
-        $nameLine = $xpath->query('/w:document/w:body/w:p[starts-with(normalize-space(.),"Name:")]')->item(0);
-        if (!$nameLine) throw new RuntimeException('The exam template is missing the student information line.');
-        $slots['COURSE']->textContent = synk_exam_word_text_lms($course);
-        $slots['TERM']->textContent = synk_exam_word_text_lms($term);
-        $marker = $slots['ITEMS']->parentNode->parentNode;
-        $body = $marker->parentNode;
-        $directions = synk_exam_word_paragraph_lms($doc,0,0,80,80,true);
-        synk_exam_word_run_lms($directions,'Read each question carefully. Circle the letter of the best answer.');
-        $body->insertBefore($directions,$marker);
-        $numberIndent = max(420,135 * strlen((string)count($items)) + 95);
-        foreach ($items as $index => $item) {
-            $body->insertBefore(synk_exam_word_question_lms($doc,$index+1,$item['prompt'],$numberIndent),$marker);
-            $choices = $item['choices'];
-            if (synk_exam_word_pair_choices_lms($choices)) {
-                $body->insertBefore(synk_exam_word_choice_table_lms($doc,$choices),$marker);
-            } else {
-                foreach (array_keys($choices) as $option) {
-                    $body->insertBefore(synk_exam_word_choice_lms($doc,$choices,$option,false,$option+1 < count($choices)),$marker);
-                }
-            }
-        }
-        $body->removeChild($marker);
-        synk_exam_word_size_body_lms($xpath,$nameLine);
-        if (!$archive->addFromString('word/document.xml',$doc->saveXML())) throw new RuntimeException('Unable to write the exam.');
+        $fill($doc,$xpath);
+        if (!$archive->addFromString('word/document.xml',$doc->saveXML())) throw new RuntimeException('Unable to write the Word document.');
         $closed = $archive->close();
         $opened = false;
-        if (!$closed) throw new RuntimeException('Unable to finish the exam.');
+        if (!$closed) throw new RuntimeException('Unable to finish the Word document.');
         $document = file_get_contents($path);
-        if ($document === false) throw new RuntimeException('Unable to download the exam.');
+        if ($document === false) throw new RuntimeException('Unable to download the Word document.');
         return $document;
     } finally {
         if ($opened) $archive->close();
         unlink($path);
     }
+}
+
+function synk_assessment_exam_docx_lms(string $course, string $term, array $items): string
+{
+    return synk_assessment_word_docx_lms(__DIR__.'/templates/assessment-exam_lms.docx',
+        static function (DOMDocument $doc, DOMXPath $xpath) use ($course,$term,$items): void {
+            $slots = [];
+            foreach (['COURSE','TERM','ITEMS'] as $name) {
+                $slots[$name] = $xpath->query('/w:document/w:body/w:p/w:r/w:t[text()="{{EXAM_'.$name.'}}"]')->item(0);
+                if (!$slots[$name]) throw new RuntimeException('The exam template is missing a content slot.');
+            }
+            $nameLine = $xpath->query('/w:document/w:body/w:p[starts-with(normalize-space(.),"Name:")]')->item(0);
+            if (!$nameLine) throw new RuntimeException('The exam template is missing the student information line.');
+            $slots['COURSE']->textContent = synk_exam_word_text_lms($course);
+            $slots['TERM']->textContent = synk_exam_word_text_lms($term);
+            $marker = $slots['ITEMS']->parentNode->parentNode;
+            $body = $marker->parentNode;
+            $directions = synk_exam_word_paragraph_lms($doc,0,0,80,80,true);
+            synk_exam_word_run_lms($directions,'Read each question carefully. Circle the letter of the best answer.');
+            $body->insertBefore($directions,$marker);
+            $numberIndent = max(420,135 * strlen((string)count($items)) + 95);
+            foreach ($items as $index => $item) {
+                $body->insertBefore(synk_exam_word_question_lms($doc,$index+1,$item['prompt'],$numberIndent),$marker);
+                $choices = $item['choices'];
+                if (synk_exam_word_pair_choices_lms($choices)) {
+                    $body->insertBefore(synk_exam_word_choice_table_lms($doc,$choices),$marker);
+                } else {
+                    foreach (array_keys($choices) as $option) {
+                        $body->insertBefore(synk_exam_word_choice_lms($doc,$choices,$option,false,$option+1 < count($choices)),$marker);
+                    }
+                }
+            }
+            $body->removeChild($marker);
+            synk_exam_word_size_body_lms($xpath,$nameLine);
+        });
 }

@@ -231,6 +231,7 @@ php backend/tools/prepare_management_contribution_periods.php
 php backend/tools/prepare_management_contribution_status.php
 php backend/tools/prepare_management_event_periods.php
 php backend/tools/prepare_management_attendance.php
+php backend/tools/prepare_management_student_permits.php
 ```
 
 The repeatable preparation script extends `tbl_useraccount.role` with `management`
@@ -248,6 +249,20 @@ organization/term, replacing the previous college/type constraint. It also adds
 foreign key. No new membership table or term renewal is needed. It is repeatable
 and does not seed sample data. Its CRUD uses the Management CSRF/access checks,
 assignment/row locks, record versions, and foreign-key deletion restrictions.
+
+## Student permits
+
+Open **Release/Return Permits** and search by student name or number. Each row
+shows the permit status and the available **Release** or **Return** action.
+The action records the staff account and time. Use the **Print Student Permit**
+page for course and section printouts.
+
+Management staff record new releases for their assigned organization's current
+period. Outstanding permits can be returned from their original period, including
+after a roster change. Faculty can assign the **Release/Return Permits** permission
+in **Student Officers**. The register stores one handoff record per student,
+organization, academic semester, and Management exam term in
+`tbl_management_student_permits`. Its setup adds the table for fresh entries.
 
 ## Validation
 

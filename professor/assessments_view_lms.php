@@ -156,13 +156,18 @@ if (!isset($class, $assessmentsReady) || $view !== 'assessments' || ($_SESSION['
             <label class="form-label" for="assessmentExamCount">Number of items</label>
             <input type="number" class="form-control" id="assessmentExamCount" min="1" step="1" required disabled aria-describedby="assessmentExamAvailable">
             <p class="assessment-help mb-0 mt-2" id="assessmentExamAvailable" role="status"></p>
+            <p class="assessment-help mb-0 mt-2">Questions are numbered by chapter. The generator adjusts the TOS counts to fit the available questions and saves a matching private online exam draft.</p>
             <div class="alert alert-danger mt-3 mb-0" id="assessmentExamError" role="alert" hidden></div>
             <p class="assessment-help mb-0 mt-2" id="assessmentExamStatus" role="status"></p>
             <section class="assessment-exam-result" id="assessmentExamResult" aria-labelledby="assessmentExamKeyLabel" hidden>
               <div class="assessment-exam-result-actions">
                 <a class="btn btn-outline-primary" id="assessmentExamDownload" download><i class="bx bx-download" aria-hidden="true"></i>Download Word</a>
+                <a class="btn btn-outline-primary" id="assessmentExamKeyDownload" download><i class="bx bx-download" aria-hidden="true"></i>Download answer key</a>
+                <a class="btn btn-outline-primary" id="assessmentExamTosDownload" download hidden><i class="bx bx-download" aria-hidden="true"></i>Download TOS (Word)</a>
+                <button type="button" class="btn btn-outline-primary" id="assessmentExamTosRetry" hidden>Retry TOS</button>
                 <button type="button" class="btn btn-outline-secondary" id="assessmentExamCopy"><i class="bx bx-copy" aria-hidden="true"></i>Copy answer key</button>
               </div>
+              <p class="assessment-help mb-0 mt-2" id="assessmentExamTosPending" role="status" hidden>Preparing the Table of Specification…</p>
               <label class="form-label mt-3" id="assessmentExamKeyLabel" for="assessmentExamKey">Answer key</label>
               <textarea class="form-control" id="assessmentExamKey" rows="5" readonly></textarea>
             </section>

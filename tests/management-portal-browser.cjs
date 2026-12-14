@@ -104,6 +104,14 @@ async function main() {
           : data.kind === 'flag_raising' ? { ...common,event_id:data.record_id,title:'FLAG RAISING CEREMONY QA',event_date:'2026-10-10',linked_contributions:0,sessions:[] }
           : { ...common,status:'ACTIVE',contribution_id:data.record_id,contribution_date:'2026-10-26',amount:'123.45',event_id:null };
         let payload = data.action === 'get' ? { status:'ok',record } : { status:'ok',message:'Record saved.',record_id:1 };
+        if (data.action === 'permit_release' || data.action === 'permit_return') {
+          const returned = data.action === 'permit_return';
+          payload = {status:'ok',message:returned ? 'Permit return recorded.' : 'Permit release recorded.',permit:{
+            state:returned ? 'returned' : 'released',released:'Dec 14, 2026, 9:00 AM · QA Releaser',
+            returned:returned ? 'Dec 15, 2026, 2:00 PM · QA Receiver' : '',
+            released_date:'Dec 14, 2026',returned_date:returned ? 'Dec 15, 2026' : ''
+          }};
+        }
         if (data.action === 'collection_students') {
           const otherStudents = Array.from({length:25}, (_,index) => ({
             student_id:100 + index, student_name:'Payer ' + (index + 1), student_number:'QA-' + (index + 1), receipt_count:1, total_paid:'2.00'
@@ -400,7 +408,10 @@ async function main() {
   for (const width of [1440, 768, 390, 320]) { await resize(width); check(await evaluate('document.documentElement.scrollWidth<=innerWidth'), `Management login overflows ${width}px.`); }
   await screenshot('management-login-320.png');
   await resize(1440); await navigate('dashboard');
-  check(await evaluate('[...document.querySelectorAll("[data-stat]")].map(node=>node.dataset.stat).join("|")==="students|expected|collected|outstanding" && document.querySelector("[data-stat=expected]").parentElement.textContent.includes("After exemptions") && document.querySelectorAll(".management-nav a").length===10 && document.querySelector(".management-nav [aria-current=page]").textContent.includes("Dashboard")'), 'Dashboard collection totals or navigation are missing.');
+  check(await evaluate(`[...document.querySelectorAll('[data-stat]')].map(node=>node.dataset.stat).join('|')==='students|expected|collected|outstanding'
+    && document.querySelector('[data-stat=expected]').parentElement.textContent.includes('After exemptions')
+    && document.querySelector('.management-nav a[href^="permit-handoffs.php"]')?.textContent.includes('Release/Return Permits')
+    && document.querySelector('.management-nav [aria-current=page]').textContent.includes('Dashboard')`), 'Dashboard collection totals or permit navigation are missing.');
   check(await evaluate('document.documentElement.classList.contains("layout-menu-fixed") && document.getElementById("layout-menu").classList.contains("bg-menu-theme") && document.getElementById("layout-navbar").classList.contains("navbar-detached") && !document.querySelector(".management-nav a:not(.college-dean-menu-card)")'), 'Management is not using the shared module layout/header/card navigation.');
   check(await evaluate('getComputedStyle(document.querySelector(".college-dean-menu-title")).fontSize==="13.92px" && getComputedStyle(document.querySelector(".college-dean-menu-icon")).width==="34px" && getComputedStyle(document.querySelector(".college-dean-menu-card")).borderTopWidth==="1px"'), 'Sidebar fonts, icon sizes, or card borders differ from the Dean template.');
   check(await evaluate('document.compatMode==="CSS1Compat" && document.querySelectorAll("script[src*=jquery]").length===0'), 'Management dashboard is not in standards mode or loads duplicate libraries.');
@@ -526,7 +537,8 @@ async function main() {
   })()`), 'Permit names, section and program labels, or subject table sizes are inconsistent.');
   for (const width of [1440, 768, 390, 320]) { await resize(width); check(await evaluate('document.documentElement.scrollWidth<=innerWidth'), `Permit filters or preview overflow ${width}px.`); }
   await evaluate('window.printCalls=0;window.print=()=>window.printCalls++;document.getElementById("management-permit-print").click()');
-  check(await evaluate('printCalls===1'), 'Print permits did not invoke the print dialog.');
+  check(await evaluate('printCalls===1 && !document.querySelector("[data-permit-state]")')
+    && !catalogRequests.some(row=>row.action?.startsWith('permit_')), 'Printing changed a handoff state.');
   const pdfFolder = path.join(root,'tmp','pdfs');
   fs.mkdirSync(pdfFolder,{recursive:true});
   const permitPrint = await call('Page.printToPDF',{printBackground:true,preferCSSPageSize:true,displayHeaderFooter:false},sessionId);
@@ -540,6 +552,22 @@ async function main() {
   check(await evaluate('document.querySelector(".management-permit-card h3").textContent==="MIDTERM EXAMINATION PERMIT"&&JSON.parse(document.getElementById("management-config").textContent).current_exam_term==="FINAL"'), 'Printing Midterm changed the saved Final period.');
   await navigate('permits_wrong_year');
   check(await evaluate('!document.getElementById("management-permit-preview")&&document.getElementById("management-permit-form").querySelector("[role=alert]").textContent.includes("Choose a course")'), 'A mismatched year still produced permits for a section.');
+  await navigate('permits_search');
+  check(await evaluate('document.querySelector(".management-nav [aria-current=page]").textContent.includes("Release/Return Permits") && document.getElementById("permit-handoff-search").value.endsWith("-0") && document.querySelectorAll("[data-permit-state]").length===1 && document.querySelector("[data-permit-name]").textContent.includes("DE LA CRUZ") && !document.getElementById("management-permit-preview")'),
+    'The standalone page did not find the student or rendered printing controls.');
+  const permitDates = () => evaluate('[...document.querySelectorAll("[data-permit-date]")].map(date=>date.textContent.trim()).join("|")');
+  check(await permitDates()==='—|—', 'An unissued permit displayed a release or return date.');
+  await evaluate('document.querySelector("[data-permit-action=permit_release]").click()');
+  await until('document.querySelector("[data-permit-state=released] [data-permit-badge]")?.textContent==="Released"');
+  check(await permitDates()==='Dec 14, 2026|—', 'The release date did not update after saving.');
+  await evaluate('document.querySelector("[data-permit-action=permit_return]").click()');
+  await until('document.querySelector("[data-permit-state=returned] [data-permit-badge]")?.textContent==="Returned"');
+  check(await permitDates()==='Dec 14, 2026|Dec 15, 2026', 'The return date did not update while retaining the release date.');
+  const permitActions=catalogRequests.filter(row=>row.action?.startsWith('permit_'));
+  check(permitActions.length===2 && permitActions[0].action==='permit_release' && permitActions[1].action==='permit_return'
+    && permitActions.every(row=>row.student_id===permitActions[0].student_id && row.exam_term==='FINAL' && row.csrf_token && !row.section_id)
+    && await evaluate('!document.querySelector("[data-permit-action]") && document.documentElement.scrollWidth<=innerWidth'),
+    'The release and return rows lost their student, exam term, or final status.');
   await resize(1440); await navigate('dashboard');
   await evaluate('document.getElementById("management-term-settings").click()');await until('document.getElementById("management-term-modal").classList.contains("show")');await delay(300);
   check(await evaluate('document.getElementById("management-term").value===JSON.parse(document.getElementById("management-config").textContent).term'),'Header term settings did not show the selected viewing term.');

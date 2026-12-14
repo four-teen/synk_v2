@@ -1,6 +1,8 @@
 <?php
 require_once __DIR__ . '/schema_helper.php';
 
+const SYNK_ASSESSMENT_QUESTION_LIMIT_LMS = 100;
+
 function synk_assessment_query_lms(mysqli $lms, string $sql, string $types = '', array $params = []): array
 {
     $stmt = $lms->prepare($sql);
@@ -86,7 +88,9 @@ function synk_assessment_validate_lms(array $input): array
         $record['time_limit_minutes'] = $time;
     }
     $questions = $input['questions'] ?? [];
-    if (!is_array($questions) || array_values($questions) !== $questions || count($questions) > 100) throw new DomainException('An assessment may contain at most 100 questions.', 422);
+    if (!is_array($questions) || array_values($questions) !== $questions || count($questions) > SYNK_ASSESSMENT_QUESTION_LIMIT_LMS) {
+        throw new DomainException('An assessment may contain at most '.SYNK_ASSESSMENT_QUESTION_LIMIT_LMS.' questions.',422);
+    }
     if ($type === 'assignment' && $questions) throw new DomainException('Assignments use instructions and a total point value. Use a quiz or exam for questions.', 422);
     $record['questions'] = [];
     $cents = 0;
@@ -211,6 +215,13 @@ function synk_assessment_log_lms(mysqli $lms, int $id, int $userId, string $acti
 {
     synk_assessment_query_lms($lms, 'INSERT INTO tbl_lms_assessment_logs (assessment_id,actor_user_id,action,details_json,recorded_at)
         VALUES (?,?,?,?,?)', 'iisss', [$id,$userId,$action,json_encode($details, JSON_UNESCAPED_UNICODE),date('Y-m-d H:i:s')]);
+}
+
+function synk_assessment_generation_lms(mysqli $lms, int $id): ?array
+{
+    $rows = synk_assessment_query_lms($lms,"SELECT details_json FROM tbl_lms_assessment_logs
+        WHERE assessment_id=? AND action='generated_exam' ORDER BY log_id LIMIT 1",'i',[$id]);
+    return $rows ? json_decode($rows[0]['details_json'],true) : null;
 }
 
 // Call with the assessment row locked, before changing settings or question IDs.

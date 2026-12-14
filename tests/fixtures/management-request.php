@@ -218,6 +218,40 @@ if (strpos($scenario,'account_')===0) {
         if ($scenario==='permits_midterm') $_GET['exam_term']='MIDTERM';
         if ($scenario==='permits_wrong_year') $_GET['year_level']='1';
         if ($scenario==='permits_anonymous') $_SESSION=[];
+        if (in_array($scenario,['permits_register','permits_search','permits_release','permits_release_retry','permits_return',
+            'permits_return_unreleased','permits_release_foreign','permits_release_old','permits_release_bad_csrf'],true)) {
+            require_once $root.'/backend/management_permit_handoffs_helper.php';
+            $period=synk_management_fetch_current_period($conn,$scope);
+            $permitInput=['student_id'=>(string)$fixtureStudents[0],'term'=>$period['key'],'exam_term'=>'FINAL','current_term'=>$period['key'],
+                'current_exam_term'=>$period['exam_term'],'current_period_version'=>$period['period_version'],'csrf_token'=>'permits-qa'];
+            if (in_array($scenario,['permits_register','permits_release_retry','permits_return'],true)) {
+                synk_management_permit_write($conn,$scope,'permit_release',$permitInput);
+            }
+            if ($scenario==='permits_register') {
+                synk_management_permit_write($conn,$scope,'permit_return',$permitInput);
+                synk_management_permit_write($conn,$scope,'permit_release',array_replace($permitInput,['student_id'=>(string)$fixtureStudents[1]]));
+                $conn->query('UPDATE tbl_student_management_enrolled_subjects SET is_active=0 WHERE student_id='.(int)$fixtureStudents[1]);
+            }
+            if (in_array($scenario,['permits_register','permits_search'],true)) {
+                $handler='management/permit-handoffs.php';
+                $_GET=['term'=>$period['key'],'exam_term'=>'FINAL','search'=>$scenario==='permits_register'?$tag:$tag.'-0'];
+            } else {
+                $handler='backend/query_management.php';
+                $_SERVER['REQUEST_METHOD']='POST';
+                $_SESSION['management_csrf_token']='permits-qa';
+                $_POST=$permitInput+['action'=>in_array($scenario,['permits_return','permits_return_unreleased'],true) ? 'permit_return' : 'permit_release'];
+                if ($scenario==='permits_return') {
+                    // A permit issued in Final can be received after the period changes.
+                    $conn->query("UPDATE tbl_management_period_settings SET current_exam_term='MIDTERM' WHERE organization_id=".$organizationId);
+                }
+                if ($scenario==='permits_release_retry') {
+                    $conn->query("UPDATE tbl_management_student_permits SET released_at='2026-12-10 02:00:00' WHERE organization_id=".$organizationId);
+                }
+                if ($scenario==='permits_release_foreign') $_POST['student_id']=(string)$foreignStudent;
+                if ($scenario==='permits_release_old') $_POST['exam_term']='MIDTERM';
+                if ($scenario==='permits_release_bad_csrf') $_POST['csrf_token']='invalid';
+            }
+        }
     }
     if($scenario==='contributions') {
         $handler='management/contributions.php';
@@ -353,6 +387,7 @@ if(strpos($scenario,'officers_')===0){
     if(in_array($scenario,['officers_payments','officers_payment_corrections_hidden','officers_payment_corrections_denied',
         'officers_payment_corrections_post_denied'],true))$flags=['can_view'=>'0','can_attendance'=>'0','can_payments'=>'1'];
     if(strpos($scenario,'officers_manage_')===0){$managedKind=substr($scenario,16);$flags=['can_view'=>'0','can_attendance'=>'0','can_payments'=>'0','can_manage_'.$managedKind=>'1'];}
+    if($scenario==='officers_permit_handoffs') $flags=['can_manage_permits'=>'1'];
     if ($evaluationOfficerMode !== '') $flags=['can_check_evaluations'=>'1'];
     if(($managedKind ?? '')==='events')$clone('tbl_management_events',[],['college_id'=>$scope['college_id'],'organization_id'=>$organizationId,'ay_id'=>$term['ay_id'],'semester'=>$term['semester'],'exam_term'=>$term['exam_term'],'title'=>$tag.' EVENT','event_date'=>date('Y-m-d'),'status'=>'ACTIVE','absence_fine'=>'10.00']);
     synk_management_officer_write($conn,$scope,'officer_save',$flags+['student_id'=>(string)$sid,'expires_on'=>date('Y-m-d',strtotime('+30 days')),'current_term'=>$term['key'],'current_exam_term'=>$term['exam_term'],'current_period_version'=>$term['period_version']]);
@@ -392,6 +427,10 @@ if(strpos($scenario,'officers_')===0){
             $_POST=['action'=>'delete','csrf_token'=>'correction-qa','selection'=>'[1]','reason'=>'Officer test'];
         }
         if(isset($managedKind))$handler='management/'.$managedKind.'.php';
+        if (in_array($scenario,['officers_permit_handoffs','officers_permit_handoffs_denied'],true)) {
+            $handler='management/permit-handoffs.php';
+            $_GET['search']=$tag;
+        }
         if (in_array($evaluationOfficerMode,['students','search','history'],true)) {
             $handler='management/students.php';
             $evaluationStudents = [$students[0],$students[17]];

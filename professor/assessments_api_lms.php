@@ -16,10 +16,13 @@ try {
     require_once __DIR__ . '/../backend/db.php';
     require_once __DIR__ . '/../backend/assessment_api_helper_lms.php';
     $data = synk_assessment_request_lms($conn, $input);
-    if ($input['action'] === 'generate_exam') {
+    if (isset($data['document'])) {
         header('Content-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document');
         header('Content-Disposition: attachment; filename="'.$data['filename'].'"');
-        header('X-Synk-Exam-Key: '.$data['answer_key']);
+        if ($input['action'] === 'generate_exam') {
+            header('X-Synk-Exam-Key: '.$data['answer_key']);
+            header('X-Synk-Exam-Assessment: '.$data['assessment_id']);
+        }
         echo $data['document'];
     } else {
         echo json_encode(['ok'=>true] + $data, JSON_UNESCAPED_UNICODE | JSON_HEX_TAG);
@@ -28,8 +31,9 @@ try {
     $known = $error instanceof DomainException && in_array($error->getCode(), [400,401,403,404,405,409,413,422,503], true);
     http_response_code($known ? $error->getCode() : 503);
     if (!$known) error_log('LMS assessment request: ' . $error->getMessage());
-    $fallback = in_array($input['action'] ?? '', ['exam_sources','generate_exam'],true)
-        ? 'The exam could not be prepared. Please try again.'
+    $action = $input['action'] ?? '';
+    $fallback = in_array($action, ['exam_sources','generate_exam'],true) ? 'The exam could not be prepared. Please try again.'
         : 'The assessment could not be saved. Please try again.';
+    if ($action === 'exam_tos') $fallback = 'The Table of Specification could not be prepared. Please try again.';
     echo json_encode(['ok'=>false, 'message'=>$known ? $error->getMessage() : $fallback]);
 }

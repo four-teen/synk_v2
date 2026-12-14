@@ -2,16 +2,21 @@
 
 `professor/faculty-evaluations.php` follows the administrator's current academic
 year and semester. The signed-in account's active faculty link identifies the
-report owner. Active Scheduler college faculty entries determine the professor's
-current-term colleges. An owned submission also keeps its college eligible after
-the assignment ends. The page needs no home campus, home college, or college selector. Each owning
+report owner. For student results, active Scheduler college faculty entries
+determine the professor's current-term colleges. An owned submission also keeps
+its college eligible after the assignment ends. The page needs no home campus,
+home college, or college selector. Each owning
 college's **Faculty results** release applies independently of whether student
 collection is open. The server revalidates the active Professor account, faculty
 link, term and release. No-cache headers apply to the result page.
 
-The Student evaluation and Supervisor evaluation tabs remain visible. The
-Supervisor tab is a placeholder for later work; it loads no subjects, completion
-counts, or reports. No schema changes are required.
+The Student evaluation and Supervisor evaluation tabs show separate reports.
+The Supervisor tab shows one report for each active college with a finalized
+evaluation for the professor in the current term and **Faculty results** enabled.
+Each report shows the saved questionnaire's points, mean, normalized score,
+category scores, statement ratings, rating scale and supervisor comment. It uses
+the current supervisor assignment revision and the professor's active account
+link. No schema changes are required.
 
 Assigned classes appear as one full-width card per class, with the exact workload
 subject summary: subject code and orange title, meeting times, rooms and section.
@@ -81,7 +86,7 @@ For each questionnaire version, calculations use raw totals:
 For example, two distinct 15-answer responses scoring 60 and 75 points produce
 135 / 30 = 4.50 out of 5, or 90.00%. If the 60-point response appears in two subject
 cards, it still contributes just 60 points and 15 answers to the consolidated
-result. Supervisor scores are not included; that tab remains a placeholder.
+student result.
 
 The read-only `faculty-evaluation-details.php` controller resolves account identity,
 current college/term, release and class assignment for each panel or CSV request.

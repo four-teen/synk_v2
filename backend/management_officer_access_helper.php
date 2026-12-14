@@ -6,7 +6,8 @@ function synk_management_operation_labels(): array
 {
     return ['view'=>'View records','attendance'=>'Scan attendance','payments'=>'Collect payments',
         'manage_contributions'=>'Manage contributions','manage_events'=>'Manage events','manage_violations'=>'Manage violations',
-        'manage_exemptions'=>'Manage exemptions','check_evaluations'=>'Check faculty evaluation only'];
+        'manage_exemptions'=>'Manage exemptions','check_evaluations'=>'Check faculty evaluation only',
+        'manage_permits'=>'Release/Return Permits'];
 }
 
 function synk_management_operation_summary(array $permissions,string $prefix=''): string
