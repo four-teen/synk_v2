@@ -35,17 +35,19 @@ try{
     $permissions = $page === 'dashboard' ? synk_management_permissions($conn,$scope)
         : synk_management_require_permission($conn,$scope,$pageOperation($page));
 }catch(SynkManagementPermissionDenied $error){http_response_code(403);exit(synk_management_h($error->getMessage()));}
-$evaluationOnly = $permissions['evaluation_only'];
-$managementHome = $evaluationOnly ? 'students.php' : 'index.php';
-if ($evaluationOnly && $page === 'dashboard') { header('Location: '.$managementHome); exit; }
+$canOpenDashboard = $permissions['dashboard'];
+$canViewStudentRecords = synk_management_operation_allowed($permissions,'student_records');
+$evaluationDirectory = $page === 'students' && !$canViewStudentRecords;
+$managementHome = $canOpenDashboard ? 'index.php' : 'students.php';
+if (!$canOpenDashboard && $page === 'dashboard') { header('Location: '.$managementHome); exit; }
 if (empty($_SESSION['management_csrf_token'])) $_SESSION['management_csrf_token'] = bin2hex(random_bytes(32));
 $currentTerm = synk_management_fetch_current_period($conn,$scope);
 $navigation = array_filter($navigation, static function (string $key) use ($permissions,$pageOperation): bool {
     return synk_management_operation_allowed($permissions,$pageOperation($key));
 },ARRAY_FILTER_USE_KEY);
-if ($evaluationOnly) $navigation['students'][3] = 'Faculty evaluation submission status';
+if (isset($navigation['students']) && !$canViewStudentRecords) $navigation['students'][3] = 'Faculty evaluation submission status';
 try {
-    $term = $evaluationOnly ? $currentTerm : synk_management_view_term($conn, $_GET, $scope);
+    $term = $evaluationDirectory ? $currentTerm : synk_management_view_term($conn, $_GET, $scope);
     $pageUrl = static function (string $file, array $params = []) use ($term): string { return $file . '?' . http_build_query(array_merge(['term'=>$term['key'],'exam_term'=>$term['exam_term']], $params)); };
     $report=null;
     if($page==='reports'){
@@ -79,7 +81,7 @@ try {
             + array_intersect_key($_GET,array_flip(['search','page','page_size']));
         $directory = synk_management_directory($conn, $scope, $directoryInput);
         $studentIds = array_column($directory['rows'], 'student_id');
-        if (!$evaluationOnly) {
+        if ($canViewStudentRecords) {
             require_once __DIR__.'/../backend/management_collection_helper.php';
             $directory['balances'] = synk_management_student_balances($conn, $scope, $term, $studentIds);
         }
@@ -96,7 +98,7 @@ try {
         $violations = synk_management_violations_list($conn,$scope,$_GET);
     }
     $catalog = null; $catalogOptions = null; $activityCounts = ['contributions'=>0,'events'=>0];
-    if (!$evaluationOnly && !in_array($page,['reports','student_permits','manage_permits','financial','payment_corrections'],true) && synk_management_catalog_ready($conn)) {
+    if (!$evaluationDirectory && !in_array($page,['reports','student_permits','manage_permits','financial','payment_corrections'],true) && synk_management_catalog_ready($conn)) {
         foreach (['contributions','events'] as $kind) {
             $periodValues = [$scope['college_id'],$scope['organization_id'],$term['ay_id'],$term['semester'],$term['exam_term']];
             $eventFilter=$kind==='events' ? ' AND NOT '.synk_management_flag_raising_sql('source_metadata') : '';
@@ -127,7 +129,7 @@ catch (Throwable $error) {
     error_log('Management portal: ' . $error->getMessage());
     http_response_code(503); exit('Unable to load your college workspace. Please try again later.');
 }
-$years = $evaluationOnly ? [] : synk_management_query($conn, 'SELECT ay_id,ay FROM tbl_academic_years ORDER BY ay DESC,ay_id DESC');
+$years = $evaluationDirectory ? [] : synk_management_query($conn, 'SELECT ay_id,ay FROM tbl_academic_years ORDER BY ay DESC,ay_id DESC');
 $collegeLabel = trim($scope['college_code']) ?: $scope['college_name'];
 $organizationLabel = $scope['organization_code'];
 $pageTitle = $navigation[$page][0];
@@ -196,10 +198,10 @@ $accountName = trim((string)$_SESSION['username']) ?: 'Management';
       </section>
       <p class="management-data-note"><?php if ($collectionTotals !== null): ?><strong>Collections for <?= synk_management_h($currentTerm['period_text']) ?></strong><br><?php endif; ?>Unique students and active imported class records in <?= synk_management_h($term['term_text']) ?>.<?php if ($analytics['last_import']): ?> Latest import: <?= synk_management_h(date('M j, Y, g:i A', strtotime($analytics['last_import']))) ?>.<?php endif; ?></p>
       <div class="management-dashboard-grid">
-        <section class="card management-panel" aria-labelledby="program-distribution-title"><div class="management-panel-heading"><div><span class="management-eyebrow">COLLEGE COMMUNITY</span><h2 id="program-distribution-title">Students by program</h2></div><a<?= !synk_management_operation_allowed($permissions,'student_records')?' hidden':'' ?> href="<?= synk_management_h($pageUrl('students.php')) ?>">View students <i class="bx bx-right-arrow-alt" aria-hidden="true"></i></a></div>
+        <section class="card management-panel" aria-labelledby="program-distribution-title"><div class="management-panel-heading"><div><span class="management-eyebrow">COLLEGE COMMUNITY</span><h2 id="program-distribution-title">Students by program</h2></div><a<?= !isset($navigation['students'])?' hidden':'' ?> href="<?= synk_management_h($pageUrl('students.php')) ?>">View students <i class="bx bx-right-arrow-alt" aria-hidden="true"></i></a></div>
           <?php if (!$analytics['by_program']): ?><div class="management-empty"><i class="bx bx-group" aria-hidden="true"></i><h3>No students for this term yet</h3><p>Your college students will appear when class lists are imported into Synk.</p></div>
           <?php else: $maxStudents=max(array_column($analytics['by_program'],'students')); ?><div class="management-programs"><?php foreach ($analytics['by_program'] as $program): ?>
-            <div class="management-program-row"><div><a<?= !synk_management_operation_allowed($permissions,'student_records')?' style="pointer-events:none;color:inherit" tabindex="-1"':'' ?> href="<?= synk_management_h($pageUrl('students.php',['program_id'=>$program['program_id']])) ?>"><?= synk_management_h($program['program_code']) ?><?= trim((string)$program['major']) !== '' ? ' · '.synk_management_h($program['major']) : '' ?></a><strong><?= number_format($program['students']) ?> <small>students</small></strong></div><div class="management-bar-track" aria-hidden="true"><span style="width:<?= max(1,round($program['students']/$maxStudents*100)) ?>%"></span></div><small><?= synk_management_h($program['program_name']) ?></small></div>
+            <div class="management-program-row"><div><a<?= !$canViewStudentRecords?' style="pointer-events:none;color:inherit" tabindex="-1"':'' ?> href="<?= synk_management_h($pageUrl('students.php',['program_id'=>$program['program_id']])) ?>"><?= synk_management_h($program['program_code']) ?><?= trim((string)$program['major']) !== '' ? ' · '.synk_management_h($program['major']) : '' ?></a><strong><?= number_format($program['students']) ?> <small>students</small></strong></div><div class="management-bar-track" aria-hidden="true"><span style="width:<?= max(1,round($program['students']/$maxStudents*100)) ?>%"></span></div><small><?= synk_management_h($program['program_name']) ?></small></div>
           <?php endforeach; ?></div><?php endif; ?>
         </section>
         <section class="card management-panel" aria-labelledby="activity-title"><div class="management-panel-heading"><div><span class="management-eyebrow">YOUR WORKSPACE</span><h2 id="activity-title">Organization activities</h2></div></div>
@@ -238,12 +240,12 @@ $accountName = trim((string)$_SESSION['username']) ?: 'Management';
 </div>
 <?php require __DIR__.'/mobile-navigation.php'; ?>
 <?php if ($collectionTotals !== null) require __DIR__.'/dashboard-collections-view.php'; ?>
-<?php if (!$evaluationOnly && in_array($page,['exemptions','events','flag_raising','contributions','students'],true)) require __DIR__.'/exemptions-modal.php'; ?>
+<?php if (!$evaluationDirectory && in_array($page,['exemptions','events','flag_raising','contributions','students'],true)) require __DIR__.'/exemptions-modal.php'; ?>
 <script type="application/json" id="management-config"><?= json_encode(['permissions'=>$permissions,'csrf_token'=>$_SESSION['management_csrf_token'],'user_id'=>(int)$_SESSION['user_id'],'college_id'=>$scope['college_id'],'campus_id'=>$scope['campus_id'],'organization_id'=>$scope['organization_id'],'current_term'=>$currentTerm['key'],'current_exam_term'=>$currentTerm['exam_term'],'current_period_version'=>$currentTerm['period_version'],'current_period'=>$currentTerm['period_key'],'current_term_text'=>$currentTerm['term_text'],'term'=>$term['key'],'exam_term'=>$term['exam_term'],'directory_term'=>$directory['filters']['term'] ?? $term['key'],'term_labels'=>array_reduce($years,static function($labels,$year){ for($sem=1;$sem<=3;$sem++) $labels[$year['ay_id'].':'.$sem]=$year['ay'].' · '.synk_semester_label($sem); return $labels; },[]),'page'=>$page,'today'=>date('Y-m-d'),'endpoint'=>'../backend/query_management.php'],JSON_HEX_TAG|JSON_HEX_AMP|JSON_HEX_APOS|JSON_HEX_QUOT) ?></script>
 <script src="../assets/vendor/js/bootstrap.js"></script>
 <script src="../assets/vendor/libs/perfect-scrollbar/perfect-scrollbar.js"></script>
 <script src="../assets/vendor/js/menu.js"></script><script src="../assets/js/main.js"></script><script src="portal.js?v=<?= (int)filemtime(__DIR__.'/portal.js') ?>" defer></script>
-<?php if ($page === 'students' && !$evaluationOnly): ?><script src="student-financial.js?v=<?= (int)filemtime(__DIR__.'/student-financial.js') ?>" defer></script><?php endif; ?>
+<?php if ($page === 'students' && $canViewStudentRecords): ?><script src="student-financial.js?v=<?= (int)filemtime(__DIR__.'/student-financial.js') ?>" defer></script><?php endif; ?>
 <?php if ($page === 'officers'): ?><script src="officers.js?v=<?= (int)filemtime(__DIR__.'/officers.js') ?>" defer></script><?php endif; ?>
 <?php if ($page === 'reports'): ?><script src="reports.js?v=<?= (int)filemtime(__DIR__.'/reports.js') ?>" defer></script><?php endif; ?>
 <?php if ($page === 'student_permits'): ?><script src="student-permits.js?v=<?= (int)filemtime(__DIR__.'/student-permits.js') ?>" defer></script><?php endif; ?>
@@ -252,5 +254,5 @@ $accountName = trim((string)$_SESSION['username']) ?: 'Management';
 <?php if (in_array($page,['events','flag_raising'],true)): ?><script src="../assets/vendor/libs/management-qr/jsQR.js" defer></script><script src="attendance.js?v=<?= (int)filemtime(__DIR__.'/attendance.js') ?>" defer></script><?php endif; ?>
 <?php if (!empty($canRecordPastAttendance)): ?><script src="past-attendance.js?v=<?= (int)filemtime(__DIR__.'/past-attendance.js') ?>" defer></script><?php endif; ?>
 <script src="workspace.js?v=<?= (int)filemtime(__DIR__.'/workspace.js') ?>" defer></script>
-<?php if (!$evaluationOnly && in_array($page,['exemptions','events','flag_raising','contributions','students'],true)): ?><script src="exemptions.js?v=<?= (int)filemtime(__DIR__.'/exemptions.js') ?>" defer></script><?php endif; ?>
+<?php if (!$evaluationDirectory && in_array($page,['exemptions','events','flag_raising','contributions','students'],true)): ?><script src="exemptions.js?v=<?= (int)filemtime(__DIR__.'/exemptions.js') ?>" defer></script><?php endif; ?>
 </body></html>

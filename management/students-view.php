@@ -6,13 +6,13 @@ $studentUrl = static function (array $changes = []) use ($pageUrl,$filters): str
 };
 $canManageExemptions = $permissions['manage_exemptions'] && $term['period_key'] === $currentTerm['period_key'];
 ?>
-<?php if (!$studentResultsOnly): ?><h1 class="visually-hidden"><?= $evaluationOnly ? 'Check faculty evaluation' : 'Students' ?></h1><?php endif; ?>
-<?php if (!$evaluationOnly): ?>
+<?php if (!$studentResultsOnly): ?><h1 class="visually-hidden"><?= $evaluationDirectory ? 'Check faculty evaluation' : 'Students' ?></h1><?php endif; ?>
+<?php if (!$evaluationDirectory): ?>
 <section id="management-student-summary" class="management-stats management-catalog-stats management-student-stats" aria-label="Student overview"><?php foreach([['students','Unique students','bx-group','primary'],['classes','Imported classes','bx-book-open','success'],['programs','Programs','bx-buildings','info']] as $stat): ?><article class="card management-stat"><span class="management-stat-icon bg-label-<?= $stat[3] ?>"><i class="bx <?= $stat[2] ?>" aria-hidden="true"></i></span><div><span><?= $stat[1] ?></span><strong><?= number_format($directory['summary'][$stat[0]]) ?></strong></div></article><?php endforeach; ?></section>
 <?php endif; ?>
 <?php if (!$studentResultsOnly): ?>
 <section class="card dean-page-card management-panel management-student-listing" aria-labelledby="directory-filters-title">
-  <div class="management-panel-heading"><h2 id="directory-filters-title" class="management-student-heading"><span class="card-section-title mb-0">DIRECTORY</span><span aria-hidden="true">|</span><span><?= $evaluationOnly ? 'Faculty evaluation status' : 'Student listing' ?></span></h2></div>
+  <div class="management-panel-heading"><h2 id="directory-filters-title" class="management-student-heading"><span class="card-section-title mb-0">DIRECTORY</span><span aria-hidden="true">|</span><span><?= $evaluationDirectory ? 'Faculty evaluation status' : 'Student listing' ?></span></h2></div>
   <form class="management-filters management-student-search-form" method="get" action="students.php" id="management-student-filters"><input type="hidden" name="term" value="<?= synk_management_h($term['key']) ?>"><input type="hidden" name="exam_term" value="<?= synk_management_h($term['exam_term']) ?>">
     <div class="management-filter-search"><label for="student-search">Search students</label><input class="form-control" id="student-search" type="search" name="search" maxlength="150" value="<?= synk_management_h($filters['search']) ?>" placeholder="Student ID or name"></div>
     <div class="management-student-page-size"><label for="student-page-size">Students per page</label><select class="form-select" id="student-page-size" name="page_size"><?php foreach([25,50,100] as $size): ?><option value="<?= $size ?>"<?= $filters['page_size']===$size ? ' selected' : '' ?>><?= $size ?> per page</option><?php endforeach; ?></select></div>
@@ -24,21 +24,21 @@ $canManageExemptions = $permissions['manage_exemptions'] && $term['period_key'] 
 
 <section id="management-student-results" class="card dean-page-card management-panel" aria-label="Student directory">
   <?php if (!$directory['rows']): ?>
-    <div class="management-empty"><i class="bx bx-search" aria-hidden="true"></i><h3>No matching students</h3><p>Try another student ID or name<?= $evaluationOnly ? '.' : ', or change the viewing period in the header.' ?></p></div>
+    <div class="management-empty"><i class="bx bx-search" aria-hidden="true"></i><h3>No matching students</h3><p>Try another student ID or name<?= $evaluationDirectory ? '.' : ', or change the viewing period in the header.' ?></p></div>
   <?php else: ?>
     <div class="management-table-scroll" role="region" aria-label="Student directory" tabindex="0">
-      <table class="table dean-students-table management-table <?= $evaluationOnly ? 'management-evaluation-table' : 'management-student-table' ?>" role="table">
+      <table class="table dean-students-table management-table <?= $evaluationDirectory ? 'management-evaluation-table' : 'management-student-table' ?>" role="table">
         <thead role="rowgroup">
           <tr role="row">
-            <?php if (!$evaluationOnly): ?><th scope="col" role="columnheader" class="management-student-photo">Photo</th><?php endif; ?>
+            <?php if (!$evaluationDirectory): ?><th scope="col" role="columnheader" class="management-student-photo">Photo</th><?php endif; ?>
             <th scope="col" role="columnheader">Student<br> Name</th>
-            <?php if (!$evaluationOnly): ?>
+            <?php if (!$evaluationDirectory): ?>
             <th scope="col" role="columnheader" class="management-student-course">Course /<br> Section</th>
             <th scope="col" role="columnheader" class="management-student-subjects">Total<br> subjects</th>
             <th scope="col" role="columnheader" class="management-student-balance">Remaining<br> balance</th>
             <?php endif; ?>
             <th scope="col" role="columnheader" class="management-student-evaluation">Faculty<br> evaluation</th>
-            <?php if (!$evaluationOnly): ?><th scope="col" role="columnheader" class="management-student-action-cell text-end">Actions</th><?php endif; ?>
+            <?php if (!$evaluationDirectory): ?><th scope="col" role="columnheader" class="management-student-action-cell text-end">Actions</th><?php endif; ?>
           </tr>
         </thead>
         <tbody role="rowgroup">
@@ -49,7 +49,7 @@ $canManageExemptions = $permissions['manage_exemptions'] && $term['period_key'] 
               $evaluationText = synk_management_student_evaluation_label($evaluation);
           ?>
             <tr role="row">
-              <?php if (!$evaluationOnly): ?>
+              <?php if (!$evaluationDirectory): ?>
               <td role="cell" class="management-student-photo">
                 <img class="management-student-avatar" src="<?= synk_management_h(synk_management_student_avatar_url($studentId)) ?>" alt="" width="80" height="80" loading="<?= $index < 3 ? 'eager' : 'lazy' ?>" decoding="async" data-fallback="../student/profile-placeholder.svg">
               </td>
@@ -57,9 +57,9 @@ $canManageExemptions = $permissions['manage_exemptions'] && $term['period_key'] 
               <td role="cell" class="management-record-title dean-student-name">
                 <div class="dean-student-id"><?= synk_management_h($student['student_number']) ?></div>
                 <div class="dean-student-full-name"><?= synk_management_h($student['student_name']) ?></div>
-                <?php if (!$evaluationOnly): ?><div class="dean-student-contact"><em><?= synk_management_h($student['email_address'] ?: 'Email not provided') ?></em></div><?php endif; ?>
+                <?php if (!$evaluationDirectory): ?><div class="dean-student-contact"><em><?= synk_management_h($student['email_address'] ?: 'Email not provided') ?></em></div><?php endif; ?>
               </td>
-              <?php if (!$evaluationOnly): ?>
+              <?php if (!$evaluationDirectory): ?>
               <td role="cell" class="management-student-course">
                 <div class="management-student-field-label" aria-hidden="true">Course / Section</div>
                 <strong><?= synk_management_h($student['programs'] ?: '—') ?></strong>
@@ -83,7 +83,7 @@ $canManageExemptions = $permissions['manage_exemptions'] && $term['period_key'] 
                 <div class="management-student-field-label" aria-hidden="true">Faculty evaluation</div>
                 <span class="badge management-student-evaluation-value" data-evaluation-status="<?= synk_management_h($evaluationStatus) ?>"><?= synk_management_h($evaluationText) ?></span>
               </td>
-              <?php if (!$evaluationOnly): ?>
+              <?php if (!$evaluationDirectory): ?>
               <td role="cell" class="management-student-action-cell">
                 <div class="management-student-actions">
                   <button type="button" class="btn management-financial-open" data-student="<?= $studentId ?>"><i class="bx bx-receipt" aria-hidden="true"></i><span>Financial overview</span></button>
@@ -100,9 +100,9 @@ $canManageExemptions = $permissions['manage_exemptions'] && $term['period_key'] 
     </div>
   <?php endif; ?>
   <nav class="management-pagination" aria-label="Student result pages"><span>Page <?= $pagination['page'] ?> of <?= $pagination['pages'] ?> · <?= number_format($pagination['total']) ?> students<?php if($pagination['total']): ?> · Showing <?= $pagination['from'] ?>–<?= $pagination['to'] ?><?php endif; ?></span><div><?php foreach(['Previous'=>-1,'Next'=>1] as $label=>$step): $next=$pagination['page']+$step; ?><a class="btn btn-sm btn-outline-primary<?= $next<1 || $next>$pagination['pages'] ? ' disabled' : '' ?>"<?= $next<1 || $next>$pagination['pages'] ? ' aria-disabled="true" tabindex="-1"' : '' ?> href="<?= synk_management_h($studentUrl(['page'=>max(1,$next)])) ?>"><?= $label ?></a><?php endforeach; ?></div></nav>
-  <?php if (!$evaluationOnly): ?><p class="management-directory-note"><i class="bx bx-info-circle" aria-hidden="true"></i>Students appear once per selected scope, using the same directory source as the Dean's module.</p><?php endif; ?>
+  <?php if (!$evaluationDirectory): ?><p class="management-directory-note"><i class="bx bx-info-circle" aria-hidden="true"></i>Students appear once per selected scope, using the same directory source as the Dean's module.</p><?php endif; ?>
 </section>
-<?php if ($studentResultsOnly || $evaluationOnly) return; ?>
+<?php if ($studentResultsOnly || $evaluationDirectory) return; ?>
 <div class="modal fade management-evaluation-reminder" id="management-evaluation-reminder" tabindex="-1"
   aria-labelledby="management-evaluation-reminder-title" aria-describedby="management-evaluation-reminder-status management-evaluation-reminder-note" aria-hidden="true">
   <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">

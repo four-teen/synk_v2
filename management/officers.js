@@ -4,17 +4,8 @@
  const config=JSON.parse(document.getElementById('management-config').textContent),rows=JSON.parse(document.getElementById('management-officer-data').textContent);
  const error=document.getElementById('officer-error'),notice=document.getElementById('officer-notice'),results=document.getElementById('officer-search-results');
  const permissionInputs=[...form.querySelectorAll('input[name^="can_"]')];
- const evaluationOnly=form.elements.can_check_evaluations;
  let busy=false,searchVersion=0;
  const show=(element,text)=>{element.textContent=text;element.hidden=!text;};
- function syncPermissions(){
-  for(const input of permissionInputs){
-   if(input===evaluationOnly)continue;
-   if(evaluationOnly.checked)input.checked=false;
-   input.disabled=evaluationOnly.checked;
-  }
- }
- evaluationOnly.addEventListener('change',syncPermissions);
  async function request(action,values){const response=await fetch(config.endpoint,{method:'POST',credentials:'same-origin',headers:{Accept:'application/json'},body:new URLSearchParams({action,csrf_token:config.csrf_token,college_id:config.college_id,campus_id:config.campus_id,organization_id:config.organization_id,current_term:config.current_term,current_exam_term:config.current_exam_term,current_period_version:config.current_period_version,...values})});let data;try{data=await response.json();}catch(_){throw Error('The response could not be read. Reload this page and try again.');}if(!response.ok||data.status!=='ok')throw Error(data.message||'Unable to update access.');return data;}
  function select(row){
   if(busy)return;
@@ -24,7 +15,6 @@
   document.getElementById('officer-selected-name').textContent=row.first_name+' '+row.last_name;
   document.getElementById('officer-selected-email').textContent=row.email_address||row.email;
   for(const input of permissionInputs)input.checked=Number(row[input.name])===1;
-  syncPermissions();
   form.elements.expires_on.value=row.expires_on||'';
   form.hidden=false;
   form.scrollIntoView({block:'nearest',behavior:'smooth'});
@@ -50,7 +40,6 @@
    show(error,failure.message);
    busy=false;
    controls.forEach(control=>control.disabled=false);
-   syncPermissions();
   }
  });
  try{const text=sessionStorage.getItem('management-officer-notice');if(text){show(notice,text);sessionStorage.removeItem('management-officer-notice');}}catch(_){}

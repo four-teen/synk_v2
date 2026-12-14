@@ -26,11 +26,11 @@ faculty record. The account keeps its Administrator-assigned organization.
 4. The student signs in with their school Google account at
    `/management/login.php`. Their ordinary `/student/login.php` remains separate.
 
-**Check faculty evaluation only** is an exclusive permission. It opens Students
-directly after sign-in and allows lookup by name or student ID for the assigned
-college and current academic semester. The directory shows each student's name,
-ID and faculty evaluation submission status. The server limits the account to
-this directory, including when the officer opens a URL directly.
+**Check faculty evaluation** can be combined with any other operation. It
+lets officers look up evaluation submission status by student name or ID in
+the assigned college for the current academic semester. When this is the
+officer's sole permission, Management opens the evaluation directory at sign-in.
+Student records and other Management pages follow their own permissions.
 
 **Manage exemptions** is a separate operation for maintaining reusable lists and
 granting or revoking event and contribution exemptions for other students. It is
@@ -41,7 +41,7 @@ The page lists the faculty manager's own student officers. **Edit permissions /
 Renew** changes permissions or extends access. **Revoke access** stops Management
 access on the next request, including an already signed-in session.
 
-The other Management operations can be combined without **View records**.
+Management operations can be combined without **View records**.
 Students receive controls only for the catalogs their supervisor enables.
 Officers cannot grant access, change Management periods, or record payments
 against their own account. Page controls and server-side mutations enforce these

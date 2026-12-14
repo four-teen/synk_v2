@@ -41,7 +41,7 @@ try {
     foreach(['management-student-detail','data-student-balance','data-exempt-open','dean-student-contact',
         'management-student-avatar','Private QA evaluation comment','management-term-settings','management-more-toggle',
         'href="financial.php','href="exemptions.php','href="index.php'] as $restricted) {
-        $check(strpos($html,$restricted)===false,'The evaluation-only page exposed '.$restricted.'.');
+        $check(strpos($html,$restricted)===false,'The evaluation directory exposed '.$restricted.'.');
     }
     $r=$request('officers_evaluation_search',['search'=>'-17','page_size'=>'50']);$html=$r['response'];
     $check($r['status']===200 && $evaluationStatuses($html)===[['PENDING','Not submitted']]
@@ -52,6 +52,20 @@ try {
     $check($r['status']===200 && strpos($r['response'],'name="term" value="'.$r['term']['key'].'"')!==false
         && in_array(['SUBMITTED','Submitted'],$evaluationStatuses($r['response']),true),
         'A URL filter moved the evaluation checker outside the current semester.');
+    $r=$request('officers_evaluation_home',['qa_operation'=>'payments']);
+    $check($r['status']===200 && strpos($r['response'],'Dashboard totals')!==false
+        && strpos($r['response'],'href="financial.php?')!==false,
+        'Evaluation and payment permissions did not open the normal workspace.');
+    $r=$request('officers_evaluation_students',['qa_operation'=>'payments']);$html=$r['response'];
+    $check($r['status']===200 && strpos($html,'data-student-balance')!==false
+        && strpos($html,'Financial overview')!==false && in_array(['SUBMITTED','Submitted'],$evaluationStatuses($html),true),
+        'The directory did not show evaluation status alongside the granted financial access.');
+    $r=$request('officers_evaluation_history',['qa_operation'=>'manage_permits']);$html=$r['response'];
+    $check($r['status']===200 && strpos($html,'name="term" value="'.$r['term']['key'].'"')!==false
+        && in_array(['SUBMITTED','Submitted'],$evaluationStatuses($html),true)
+        && strpos($html,'href="permit-handoffs.php?')!==false && strpos($html,'id="management-more-toggle"')!==false
+        && strpos($html,'data-student-balance')===false && strpos($html,'management-term-settings')===false,
+        'The combined permit grant did not retain navigation or keep the evaluation directory scoped to the current semester.');
     foreach (['financial','receipt','corrections','permits','events','attendance','reports','contributions','violations','exemptions','officers'] as $resource) {
         $r=$request('officers_evaluation_denied',['qa_resource'=>$resource]);
         $check($r['status']===403,'Expected the '.$resource.' page to deny the evaluation checker, received HTTP '.$r['status'].'.');

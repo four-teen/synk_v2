@@ -82,9 +82,6 @@ function synk_management_officer_write(mysqli $conn,array $scope,string $action,
                 if(count(synk_student_login_directory_for_officer($conn,$email))!==1)throw new DomainException('This email is assigned to multiple student records. Ask the college office to correct it first.');
                 $flags=[];foreach(array_keys(synk_management_operation_labels())as$operation){$key='can_'.$operation;$value=$input[$key] ?? '0';if(!is_scalar($value) || !in_array((string)$value,['0','1'],true))throw new DomainException('Choose valid permissions.');$flags[$key]=(int)$value;}
                 if(!array_sum($flags))throw new DomainException('Enable at least one operation.');
-                if ($flags['can_check_evaluations'] && array_sum($flags) > 1) {
-                    throw new DomainException('Check faculty evaluation only must be the sole operation for this account.');
-                }
                 $flagTypes = str_repeat('i', count($flags));
                 $expiry=synk_management_input_date($input['expires_on'] ?? '');
                 $today=date('Y-m-d');if($expiry<$today || $expiry>(new DateTimeImmutable('today'))->modify('+1 year')->format('Y-m-d'))throw new DomainException('Choose an expiry date from today up to one year ahead. Access also ends when the academic semester changes.');
